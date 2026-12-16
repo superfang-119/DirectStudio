@@ -72,15 +72,22 @@ async function stdioSmokeTest() {
       reject(new Error('Stdio MCP smoke test timed out'));
     }, 15000);
 
+    const completeLines = [];
     p.stdout.on('data', (d) => {
       out += d.toString('utf8');
-      const lines = out.split(/\r?\n/).filter(Boolean);
-      if (lines.length >= 2) {
+      while (true) {
+        const nl = out.indexOf('\n');
+        if (nl < 0) break;
+        const line = out.slice(0, nl).trim();
+        out = out.slice(nl + 1);
+        if (line) completeLines.push(line);
+      }
+      if (completeLines.length >= 2) {
         clearTimeout(timer);
         p.stdin.end();
         p.kill();
-        const r1 = JSON.parse(lines[0]);
-        const r2 = JSON.parse(lines[1]);
+        const r1 = JSON.parse(completeLines[0]);
+        const r2 = JSON.parse(completeLines[1]);
         assert.equal(r1.result.serverInfo.name, 'directstudio');
         assert.equal(r2.result.tools.length, 38);
         resolve();

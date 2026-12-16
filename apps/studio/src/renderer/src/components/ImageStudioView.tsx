@@ -18,7 +18,8 @@ import {
   type LivePreviewState,
   type PreviewConfig,
   type StudioAsset,
-  type TelaHardwareStatus
+  type TelaHardwareStatus,
+  type UpscalerEngineId
 } from '@shared/studioTypes'
 
 interface ImageStudioViewProps {
@@ -55,10 +56,11 @@ interface ImageStudioViewProps {
     useSkinLora: boolean
     loraPath?: string
     loraStrength?: number
-    upscaler: 'none' | 'relayvsr_x2' | 'seedvr2_7b'
+    upscaler: 'none' | UpscalerEngineId
     refAssetIds: string[]
   }) => Promise<{ assetId: string; wallSec?: number; peakVram?: string; model?: string; task?: string } | null>
-  onUpscaleAsset: (asset: StudioAsset, engine: 'relayvsr_x2' | 'seedvr2_7b') => Promise<void>
+  onUpscaleAsset: (asset: StudioAsset, engine: UpscalerEngineId) => Promise<void>
+  onOpenUpscaleWithAsset?: (asset: StudioAsset) => void
   onBakeRefMod: (asset: StudioAsset) => Promise<void>
   onBindAsFirstFrame: (asset: StudioAsset) => Promise<void>
   onCreateShotFromImage: (asset: StudioAsset) => Promise<void>
@@ -126,6 +128,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   onImportLocalImage,
   onGenerateImage,
   onUpscaleAsset,
+  onOpenUpscaleWithAsset,
   onBakeRefMod,
   onBindAsFirstFrame,
   onCreateShotFromImage,
@@ -188,7 +191,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const [useSkinLora, setUseSkinLora] = useState(true)
   const [loraPath, setLoraPath] = useState('')
   const [loraStrength, setLoraStrength] = useState(0.75)
-  const [upscaler, setUpscaler] = useState<'none' | 'relayvsr_x2' | 'seedvr2_7b'>('none')
+  const [upscaler, setUpscaler] = useState<'none' | UpscalerEngineId>('none')
   const [refAssetIds, setRefAssetIds] = useState<string[]>([])
 
   const [generating, setGenerating] = useState(false)
@@ -954,10 +957,13 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
             </div>
             <div className="field">
               <label className="field-label">后置链式超分</label>
-              <select className="select" value={upscaler} onChange={(e) => setUpscaler(e.target.value as 'none' | 'relayvsr_x2' | 'seedvr2_7b')}>
+              <select className="select" value={upscaler} onChange={(e) => setUpscaler(e.target.value as 'none' | UpscalerEngineId)}>
                 <option value="none">不超分（直出）</option>
                 <option value="relayvsr_x2">RelayVSR 2× 极速</option>
+                <option value="relayvsr_x4">RelayVSR 4× (4K)</option>
+                <option value="seedvr2_3b">SeedVR2 3B</option>
                 <option value="seedvr2_7b">SeedVR2 7B 精修</option>
+                <option value="seedvr2_7b_sharp">SeedVR2 7B Sharp</option>
               </select>
             </div>
           </div>
@@ -1114,9 +1120,17 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                 <button className="btn btn-xs" onClick={() => void onUpscaleAsset(previewAsset, 'relayvsr_x2')} disabled={busy || generating}>
                   🔍 RelayVSR 2×
                 </button>
+                <button className="btn btn-xs" onClick={() => void onUpscaleAsset(previewAsset, 'relayvsr_x4')} disabled={busy || generating}>
+                  4K RelayVSR 4×
+                </button>
                 <button className="btn btn-xs" onClick={() => void onUpscaleAsset(previewAsset, 'seedvr2_7b')} disabled={busy || generating}>
                   💎 SeedVR2 7B
                 </button>
+                {onOpenUpscaleWithAsset && (
+                  <button className="btn btn-xs" onClick={() => onOpenUpscaleWithAsset(previewAsset)} disabled={busy || generating} title="送入独立超分放大工作台细调倍率与参数">
+                    🔍 放大台
+                  </button>
+                )}
                 <button className="btn btn-xs" onClick={() => void onBakeRefMod(previewAsset)} disabled={busy || generating}>
                   🧬 烘焙 RefMod
                 </button>

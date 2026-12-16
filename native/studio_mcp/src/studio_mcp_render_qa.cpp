@@ -231,6 +231,37 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             loras_json.push_back({{"name", lr.name}, {"path", lr.path}});
         }
 
+        auto make_upscaler_json = [&](const char* id, const char* label, const char* desc, const char* rec_for, bool supports_custom_scale, const std::string& fallback_ckpt) {
+            const auto b = resolve_upscaler_bundle(id, cfg);
+            const bool is_sv = (b.family == "seedvr2");
+            return nlohmann::json{
+                {"id", b.engine_id},
+                {"label", label},
+                {"family", b.family},
+                {"defaultScale", b.default_scale},
+                {"supportsCustomScale", supports_custom_scale},
+                {"supportsQuantSwitch", true},
+                {"supportsColorFix", is_sv},
+                {"supportsInterval", !is_sv},
+                {"detectedQuant", b.detected_quant_label},
+                {"description", desc},
+                {"recommendedFor", rec_for},
+                {"checkpointPath", !b.checkpoint_path.empty() ? b.checkpoint_path : fallback_ckpt},
+                {"resolvedCheckpoint", b.checkpoint_path},
+                {"resolvedVae", b.vae_path},
+                {"missingFiles", b.missing_files},
+                {"available", b.available()}
+            };
+        };
+
+        nlohmann::json upscaler_models = nlohmann::json::array({
+            make_upscaler_json("relayvsr_x2", "RelayVSR 2×", "极速光流扩散 2 倍超分（3.1–3.8s 1080p，4.4 GiB 零损流式）", "大场景/建筑/极速预演/4-6GB低显存", false, cfg.relayvsr_x2_checkpoint),
+            make_upscaler_json("relayvsr_x4", "RelayVSR 4× (4K)", "6.98s 一步直出 3840×2176 真 4K 高清超分（Flash VAE x4）", "直接从 544p/720p/1K 步进至 4K 母带", false, cfg.relayvsr_x4_checkpoint),
+            make_upscaler_json("seedvr2_3b", "SeedVR2 3B", "轻量单步扩散图像/视频细节超分（支持 1.25×–4× 与色彩锁正）", "2D静帧锐化与快速迭代（视频特写优先 7B）", true, cfg.seedvr2_3b_checkpoint),
+            make_upscaler_json("seedvr2_7b", "SeedVR2 7B", "旗舰级 7B 真实毛发/毛孔/皮肤纹理重构（支持 lab/wavelet 零偏色锁色）", "人像微距/主角特写/成片精修首选", true, cfg.seedvr2_7b_checkpoint),
+            make_upscaler_json("seedvr2_7b_sharp", "SeedVR2 7B Sharp", "7B 高频锐化增强版（需额外放置完整 7B Sharp 权重文件）", "极限高频细节与商业广告特写", true, cfg.seedvr2_7b_sharp_checkpoint)
+        });
+
         return tool_ok({
             {"telaExe", runtime_.config().tela_exe},
             {"telaVersion", hw.tela_version},
@@ -243,6 +274,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             }},
             {"missingComponents", hw.missing_components},
             {"imageModels", img_models},
+            {"upscalerModels", upscaler_models},
             {"discoveredCheckpoints", ckpts_json},
             {"discoveredLoras", loras_json},
             {"executionPlan", {
@@ -462,8 +494,8 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         if (up_tier.empty()) up_tier = args.value("upscaler", "none");
         pseudo.upscale_after = up_tier;
         QualityTier tier = QualityTier::Draft;
-        if (up_tier == "relayvsr_x2") tier = QualityTier::BalancedLatentUp;
-        else if (up_tier == "seedvr2_7b") tier = QualityTier::Refine7B;
+        if (up_tier == "relayvsr_x2" || up_tier == "relayvsr_x4") tier = QualityTier::BalancedLatentUp;
+        else if (up_tier.rfind("seedvr2", 0) == 0) tier = QualityTier::Refine7B;
 
         if (!args.value("useSkinLora", true)) {
             pseudo.dials.push_back("no_skin_lora");
@@ -749,23 +781,52 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
 
     if (name == "upscale_media") {
         std::string in_path = args.value("inputPath", "");
+        const std::string asset_id = args.value("assetId", "");
         const std::string shot_id = args.value("shotId", "");
         const std::string engine = args.value("engine", "relayvsr_x2");
-        const int interval = args.value("interval", 15);
-        const std::string color_fix = args.value("colorFix", "lab");
         const std::string vram_ov = args.value("vramBudget", "");
         const bool is_async = args.value("async", false);
+        const bool auto_import = args.value("autoImport", false);
+
+        UpscaleOptions uopts;
+        uopts.scale = args.contains("scale") && args.at("scale").is_number() ? args.at("scale").get<double>() : 0.0;
+        uopts.quant = args.value("quant", "int8");
+        uopts.color_fix = args.value("colorFix", "lab");
+        uopts.interval = args.value("interval", 15);
+        uopts.detail = args.contains("detail") && args.at("detail").is_number() ? args.at("detail").get<double>() : -1.0;
+        uopts.batch = args.value("batch", 0);
+        uopts.overlap = args.value("overlap", 0);
+        uopts.tile = args.value("tile", 0);
+        uopts.tile_overlap = args.value("tileOverlap", 0);
+        uopts.noise = args.contains("noise") && args.at("noise").is_number() ? args.at("noise").get<double>() : -1.0;
+        uopts.seed = args.value("seed", 0LL);
+        uopts.vram_budget_override = vram_ov;
 
         TelaConfig cfg;
         std::string out_path;
         std::string log_path;
+        AssetKind src_kind = AssetKind::Scene;
+        std::string src_name;
         {
             std::lock_guard<std::mutex> lk(mu_);
             cfg = model_.project().tela_config;
+            if (in_path.empty() && !asset_id.empty()) {
+                const auto* a = model_.project().find_asset(asset_id);
+                if (!a) return tool_error("Asset not found: " + asset_id);
+                in_path = a->file_path;
+                src_kind = a->kind;
+                src_name = a->name;
+            } else if (!asset_id.empty()) {
+                if (const auto* a = model_.project().find_asset(asset_id)) {
+                    src_kind = a->kind;
+                    src_name = a->name;
+                }
+            }
             if (in_path.empty() && !shot_id.empty()) {
                 const auto* s = model_.project().find_shot(shot_id);
                 if (!s) return tool_error("Shot not found: " + shot_id);
                 if (const auto* t = s->resolved_take()) in_path = t->output_path;
+                src_name = s->code + "_" + s->title;
             }
             if (in_path.empty() || !fs::exists(directcut::utf8_to_path(in_path))) {
                 return tool_error("upscale_media: inputPath missing or not found: " + in_path);
@@ -778,23 +839,79 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             log_path = out_path + ".log";
         }
 
-        const auto uargs = build_tela_upscale_args(in_path, engine, cfg, out_path, interval, color_fix, vram_ov);
-        const QualityTier qtier = (engine == "seedvr2_7b") ? QualityTier::Refine7B : QualityTier::BalancedLatentUp;
-        const std::string job_id = job_queue_.enqueue_cli_job(shot_id, "Upscale " + engine, qtier, uargs, out_path, log_path);
+        const auto bundle = resolve_upscaler_bundle(engine, cfg);
+        if (!bundle.available()) {
+            std::ostringstream missing_oss;
+            for (size_t i = 0; i < bundle.missing_files.size(); ++i) {
+                if (i > 0) missing_oss << ", ";
+                missing_oss << bundle.missing_files[i];
+            }
+            return tool_error("upscale_media: upscaler weights unavailable for '" + bundle.engine_id +
+                              "'. Missing: " + missing_oss.str());
+        }
+
+        const MediaProbeInfo src_pb = probe_media_file(in_path, false);
+        const auto uargs = build_tela_upscale_args(in_path, bundle.engine_id, cfg, out_path, uopts);
+        const QualityTier qtier = (bundle.family == "seedvr2") ? QualityTier::Refine7B : QualityTier::BalancedLatentUp;
+        const double eff_scale = (bundle.family == "seedvr2" && uopts.scale > 0.0)
+            ? std::clamp(uopts.scale, 1.25, 4.0)
+            : bundle.default_scale;
+
+        const std::string job_id = job_queue_.enqueue_cli_job(shot_id, "Upscale " + bundle.engine_id, qtier, uargs, out_path, log_path);
         if (is_async) {
-            return tool_ok({{"ok", true}, {"async", true}, {"jobId", job_id}, {"outputPath", out_path}});
+            return tool_ok({
+                {"ok", true},
+                {"async", true},
+                {"jobId", job_id},
+                {"engine", bundle.engine_id},
+                {"scale", eff_scale},
+                {"outputPath", out_path}
+            });
         }
         job_queue_.wait_all();
         const auto rec = job_queue_.get_job(job_id);
         if (!rec.has_value() || rec->status != JobStatus::Completed) {
-            return tool_error("upscale_media failed: " + (rec.has_value() ? rec->error : "unknown"));
+            return tool_error("upscale_media failed: " + (rec.has_value() ? rec->error : "unknown") + " | Log: " + log_path);
         }
         const MediaProbeInfo pb = probe_media_file(out_path, false);
+        const bool is_video = (pb.nb_frames > 1 || pb.duration_sec > 0.1);
+
+        std::string imported_asset_id;
+        if (auto_import && fs::exists(directcut::utf8_to_path(out_path))) {
+            StudioAsset imp;
+            imp.kind = src_kind;
+            const std::string base_nm = !src_name.empty()
+                ? src_name
+                : directcut::path_to_utf8(directcut::utf8_to_path(in_path).stem());
+            imp.name = base_nm + "_" + bundle.engine_id;
+            imp.file_path = out_path;
+            imp.width = pb.width;
+            imp.height = pb.height;
+            imp.duration = pb.duration_sec;
+            imp.has_audio = pb.has_audio;
+            imp.tags = {"upscaled", "engine:" + bundle.engine_id, "family:" + bundle.family};
+            if (!asset_id.empty()) imp.tags.push_back("source:" + asset_id);
+            std::lock_guard<std::mutex> lk(mu_);
+            imported_asset_id = model_.add_asset(imp);
+        }
+
         nlohmann::json res = job_to_json(*rec);
         res["ok"] = true;
+        res["inputPath"] = in_path;
+        res["inputWidth"] = src_pb.width;
+        res["inputHeight"] = src_pb.height;
         res["width"] = pb.width;
         res["height"] = pb.height;
+        res["fps"] = pb.fps;
+        res["durationSec"] = pb.duration_sec;
+        res["hasAudio"] = pb.has_audio;
+        res["isVideo"] = is_video;
+        res["engine"] = bundle.engine_id;
+        res["scale"] = eff_scale;
+        res["quant"] = uopts.quant;
+        res["colorFix"] = (bundle.family == "seedvr2") ? uopts.color_fix : "none";
         res["deloadSafe"] = true;
+        if (!imported_asset_id.empty()) res["importedAssetId"] = imported_asset_id;
         return tool_ok(res);
     }
 

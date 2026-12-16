@@ -44,6 +44,34 @@ struct ResolvedImageModelBundle {
     bool available() const { return !checkpoint_path.empty() && missing_files.empty(); }
 };
 
+struct ResolvedUpscalerBundle {
+    std::string engine_id; // relayvsr_x2 | relayvsr_x4 | seedvr2_3b | seedvr2_7b | seedvr2_7b_sharp
+    std::string family;    // relayvsr | seedvr2
+    std::string checkpoint_path;
+    std::string vae_path;
+    double default_scale = 2.0;
+    std::string default_quant = "int8";
+    std::string detected_quant_label = "INT8";
+    std::vector<std::string> missing_files;
+
+    bool available() const { return !checkpoint_path.empty() && missing_files.empty(); }
+};
+
+struct UpscaleOptions {
+    double scale = 0.0;              // <= 0 uses engine default (x2 or x4; SeedVR2 allows 1.25..4.0)
+    std::string quant = "int8";      // int8 | bf16
+    std::string color_fix = "lab";   // lab | wavelet | adain | off (SeedVR2 only)
+    int interval = 15;               // RelayVSR keyframe interval (15 default, 49 fast)
+    double detail = -1.0;            // >= 0 emits :detail=<0..1>
+    int batch = 0;                   // > 0 emits :batch=<n> (SeedVR2 video)
+    int overlap = 0;                 // > 0 emits :overlap=<n> (SeedVR2 video)
+    int tile = 0;                    // > 0 emits :tile=<px>
+    int tile_overlap = 0;            // > 0 emits :tile-overlap=<px>
+    double noise = -1.0;             // >= 0 emits :noise=<f> (SeedVR2)
+    int64_t seed = 0;                // > 0 emits :seed=<n>
+    std::string vram_budget_override;
+};
+
 /// Infers `--quant dit=<type>` (`bf16|int8|w4a8|nvfp4|int4`) from checkpoint filename.
 std::string infer_dit_quant_from_filename(const std::string& path);
 
@@ -53,6 +81,16 @@ std::string infer_text_quant_from_filename(const std::string& path);
 /// Scans TELA_MODELS / COMFYUI_MODELS / TelaConfig directories for official
 /// MiniMax-H3-Image and Ideogram-4.6-dev-Comfy multi-precision checkpoints, encoders, and VAEs.
 ResolvedImageModelBundle resolve_image_model_bundle(const std::string& model_id, const TelaConfig& cfg);
+
+/// Scans TELA_MODELS / COMFYUI_MODELS / TelaConfig directories for RelayVSR (2x/4x)
+/// and SeedVR2 (3B/7B/7B Sharp) upscaler checkpoints and VAEs (ignoring incomplete .download files).
+ResolvedUpscalerBundle resolve_upscaler_bundle(const std::string& engine, const TelaConfig& cfg);
+
+/// Formats a full Tela `--upscaler` specification string for RelayVSR or SeedVR2.
+std::string build_tela_upscaler_spec_string(
+    const std::string& engine,
+    const TelaConfig& cfg,
+    const UpscaleOptions& opts);
 
 /// Aligns H3 video frame count to the valid `17k + 5` grid inside [5, 362].
 int align_h3_frames(int frames);
@@ -83,7 +121,15 @@ std::vector<std::string> build_tela_render_args(
 /// Builds CLI arguments for standalone 2D/3D upscaling (`tela render -i <in> --upscaler ... -o <out>`).
 std::vector<std::string> build_tela_upscale_args(
     const std::string& input_path,
-    const std::string& engine, // "relayvsr_x2" | "relayvsr_x4" | "seedvr2_7b"
+    const std::string& engine, // "relayvsr_x2" | "relayvsr_x4" | "seedvr2_3b" | "seedvr2_7b" | "seedvr2_7b_sharp"
+    const TelaConfig& cfg,
+    const std::string& output_path,
+    const UpscaleOptions& opts);
+
+/// Backward-compatible overload for standalone 2D/3D upscaling CLI arguments.
+std::vector<std::string> build_tela_upscale_args(
+    const std::string& input_path,
+    const std::string& engine,
     const TelaConfig& cfg,
     const std::string& output_path,
     int interval = 15,

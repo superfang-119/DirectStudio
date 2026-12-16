@@ -5,7 +5,34 @@ export type AssetKind = 'character' | 'prop' | 'scene' | 'refmod' | 'audio'
 export type ShotMode = 'image' | 't2va' | 'i2va' | 'fl2va' | 'ref2va' | 'upscale_only'
 export type QualityTier = 'draft' | 'balanced_latent_up' | 'native_1080p' | 'refine_7b'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-export type WorkspaceMode = 'video' | 'image'
+export type WorkspaceMode = 'video' | 'image' | 'upscale'
+export type UpscalerEngineId =
+  | 'relayvsr_x2'
+  | 'relayvsr_x4'
+  | 'seedvr2_3b'
+  | 'seedvr2_7b'
+  | 'seedvr2_7b_sharp'
+export type UpscalerColorFix = 'lab' | 'wavelet' | 'adain' | 'off'
+export type UpscalerQuant = 'int8' | 'bf16'
+
+export interface UpscalerModelDescriptor {
+  id: UpscalerEngineId
+  label: string
+  family: 'relayvsr' | 'seedvr2'
+  defaultScale: number
+  supportsCustomScale: boolean
+  supportsQuantSwitch: boolean
+  supportsColorFix: boolean
+  supportsInterval: boolean
+  detectedQuant?: string
+  description: string
+  recommendedFor?: string
+  checkpointPath: string
+  resolvedCheckpoint?: string
+  resolvedVae?: string
+  missingFiles?: string[]
+  available: boolean
+}
 export type ImageTaskMode = 't2i' | 'edit' | 'inpaint'
 export type ImageModelId =
   | 'ideogram_4_6'
@@ -202,6 +229,7 @@ export interface TelaHardwareStatus {
   }
   missingComponents: string[]
   imageModels?: ImageModelDescriptor[]
+  upscalerModels?: UpscalerModelDescriptor[]
   discoveredCheckpoints?: DiscoveredModelInfo[]
   discoveredLoras?: DiscoveredModelInfo[]
   executionPlan: {
@@ -346,6 +374,84 @@ export const FALLBACK_IMAGE_MODELS: ImageModelDescriptor[] = [
     description: '高动态主体控制与复杂多参考图构图（推荐 12 步）',
     checkpointPath: '',
     available: true
+  }
+]
+
+export const FALLBACK_UPSCALER_MODELS: UpscalerModelDescriptor[] = [
+  {
+    id: 'relayvsr_x2',
+    label: 'RelayVSR 2×',
+    family: 'relayvsr',
+    defaultScale: 2,
+    supportsCustomScale: false,
+    supportsQuantSwitch: true,
+    supportsColorFix: false,
+    supportsInterval: true,
+    detectedQuant: 'INT8',
+    description: '极速光流扩散 2 倍超分（3.1–3.8s 1080p，4.4 GiB 零损流式）',
+    recommendedFor: '大场景/建筑/极速预演/4-6GB低显存',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'relayvsr_x4',
+    label: 'RelayVSR 4× (4K)',
+    family: 'relayvsr',
+    defaultScale: 4,
+    supportsCustomScale: false,
+    supportsQuantSwitch: true,
+    supportsColorFix: false,
+    supportsInterval: true,
+    detectedQuant: 'INT8',
+    description: '6.98s 一步直出 3840×2176 真 4K 高清超分（Flash VAE x4）',
+    recommendedFor: '直接从 544p/720p/1K 步进至 4K 母带',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'seedvr2_3b',
+    label: 'SeedVR2 3B',
+    family: 'seedvr2',
+    defaultScale: 2,
+    supportsCustomScale: true,
+    supportsQuantSwitch: true,
+    supportsColorFix: true,
+    supportsInterval: false,
+    detectedQuant: 'INT8',
+    description: '轻量单步扩散图像/视频细节超分（支持 1.25×–4× 与色彩锁正）',
+    recommendedFor: '2D静帧锐化与快速迭代（视频特写优先 7B）',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'seedvr2_7b',
+    label: 'SeedVR2 7B',
+    family: 'seedvr2',
+    defaultScale: 2,
+    supportsCustomScale: true,
+    supportsQuantSwitch: true,
+    supportsColorFix: true,
+    supportsInterval: false,
+    detectedQuant: 'INT8',
+    description: '旗舰级 7B 真实毛发/毛孔/皮肤纹理重构（支持 lab/wavelet 零偏色锁色）',
+    recommendedFor: '人像微距/主角特写/成片精修首选',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'seedvr2_7b_sharp',
+    label: 'SeedVR2 7B Sharp',
+    family: 'seedvr2',
+    defaultScale: 2,
+    supportsCustomScale: true,
+    supportsQuantSwitch: true,
+    supportsColorFix: true,
+    supportsInterval: false,
+    detectedQuant: 'INT8',
+    description: '7B 高频锐化增强版（需额外放置完整 7B Sharp 权重文件）',
+    recommendedFor: '极限高频细节与商业广告特写',
+    checkpointPath: '',
+    available: false
   }
 ]
 

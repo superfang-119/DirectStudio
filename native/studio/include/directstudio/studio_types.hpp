@@ -109,7 +109,7 @@ struct StudioShot {
     double lora_strength = 0.75;
     std::string sampler;
     double cfg_scale = 0.0;
-    std::string upscale_after = "none"; // none | relayvsr_x2 | seedvr2_7b
+    std::string upscale_after = "none"; // none | relayvsr_x2 | relayvsr_x4 | seedvr2_3b | seedvr2_7b | seedvr2_7b_sharp
     // Image generation & editing mode fields (t2i | edit | inpaint)
     std::string image_task = "t2i";
     std::string source_image_path;
@@ -146,7 +146,11 @@ struct TelaConfig {
     std::string latent_upscaler_3d = R"(E:\ai\tela\models\latent_upscale_models\minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors)";
     std::string relayvsr_x2_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Relayvsr\relayvsr_x2_lightx2v_int8_convrot.safetensors)";
     std::string relayvsr_x2_vae = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\vae\relayvsr_flash_vae_x2_fp32.safetensors)";
+    std::string relayvsr_x4_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Relayvsr\relayvsr_x4_int8_convrot.safetensors)";
+    std::string relayvsr_x4_vae = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\vae\relayvsr_flash_vae_x4_fp32.safetensors)";
+    std::string seedvr2_3b_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Seedvr2\seedvr2_3b_int8_convrot.safetensors)";
     std::string seedvr2_7b_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Seedvr2\seedvr2_7b_int8_convrot.safetensors)";
+    std::string seedvr2_7b_sharp_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Seedvr2\seedvr2_7b_sharp_int8_convrot.safetensors)";
     std::string seedvr2_vae = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\vae\Seedvr2\seedvr2_ema_vae_fp16.safetensors)";
     std::string vram_budget = "auto";
     bool preload_codecs = true;

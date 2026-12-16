@@ -45,7 +45,8 @@ DirectStudio 会自动扫描本地模型目录并根据权重文件名动态匹�
 | **Ideogram 4.6 dev** | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) | `ideogram_4.6_(int8_convrot\|bf16).safetensors` | `qwen3vl_8b_(int8_convrot\|bf16).safetensors` | `flux2-vae.safetensors` |
 - ⚡ **自适应 Tela 显存隔离调度（防 `deload` 驱逐）**：通过 `tela.exe --doctor` 自动体检硬件；48GB+ 大显存启用 `high_vram_split_workers` 将 PIXEL 超分与常驻生成池物理隔离，8–24GB 显存自动下发串行与 `--vram-budget` 流式策略。
 - 🛡️ **导演提示词防坑编译器**：自动对齐 `17k + 5`（`[5, 362]`）视频帧网格与 32px 分辨率、剔除生图预设 Bug，并在导演检查器实时拦截 `CFG=1.0` 禁用负向词（如 `no music`）。
-- 🔍 **Draft 544p → Refine 1088p + Inline Kitty Preview**：支持 544p 抽卡与 1088p / SeedVR2 7B 卷帘对比、原生集成 Tela `--preview on` / `TELA_PREVIEW_PROTO=kitty` 实时进度 HUD 预览流，并提供 CLI（`directstudio-cli --kitty-preview`）与 MCP（`inspect_asset_frame(kittyPreview=true)`）标准 Kitty Graphics Protocol（`\x1b_G...;\x1b\\`）终端内联预览。
+- 🔍 **独立 2D / 3D 超分放大工作台（RelayVSR 2×/4× 与 SeedVR2 3B/7B/7B Sharp）**：顶栏新增「🔍 超分放大」三栏暗房（同步提供 `directstudio-cli --upscale` 与 MCP `upscale_media`），同时支持 2D 图片与 3D 视频放大；自动探测本地 `RelayVSR 2×/4×` 与 `SeedVR2 3B/7B/7B Sharp` 权重及专用 VAE（自动忽略未完成的 `.download` 残片），支持 `1.25×–4×` 倍率、`INT8/BF16`、`color-fix=lab|wavelet|adain|off`、RelayVSR `interval=15/49`、`tile/batch`、`--vram-budget 3gb` 极限流式省显存、前后卷帘对比及防驱逐隔离执行。
+- 🐱 **Draft 544p → Refine 1088p + Inline Kitty Preview**：支持 544p 抽卡与 1088p / SeedVR2 7B 卷帘对比、原生集成 Tela `--preview on` / `TELA_PREVIEW_PROTO=kitty` 实时进度 HUD 预览流，并提供 CLI（`directstudio-cli --kitty-preview`）与 MCP（`inspect_asset_frame(kittyPreview=true)`）标准 Kitty Graphics Protocol（`\x1b_G...;\x1b\\`）终端内联预览。
 - 🔄 **无损一键送入 DirectCut 精剪**：内嵌 `directcut_core_lib` 双向校验 `.room` 导出，支持一键通知运行中的 [DirectCut](https://github.com/superfang-119/DirectCut) 自动加载时间轴进行转场、12 种文字动效、调色与 `-14.0 LUFS` 母带交付。
 
 ---

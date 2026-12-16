@@ -319,6 +319,51 @@ int run_selftest_cmd() {
         const auto unsafe_srv = build_serve_payload_safe(vid_shot, true);
         const auto safe_srv = build_serve_payload_safe(vid_shot, false);
         tr.check("compiler.serve_deload_guard", !unsafe_srv.ok && safe_srv.ok && !safe_srv.payload.contains("upscaler"));
+
+        const auto b_rx2 = resolve_upscaler_bundle("relayvsr_x2", cfg);
+        const auto b_rx4 = resolve_upscaler_bundle("relayvsr_x4", cfg);
+        const auto b_s3b = resolve_upscaler_bundle("seedvr2_3b", cfg);
+        const auto b_s7b = resolve_upscaler_bundle("seedvr2_7b", cfg);
+        const auto b_sharp = resolve_upscaler_bundle("seedvr2_7b_sharp", cfg);
+
+        UpscaleOptions rx4_opts;
+        const auto rx4_args = build_tela_upscale_args("in.mp4", "relayvsr_x4", cfg, "out_4k.mp4", rx4_opts);
+
+        UpscaleOptions rx2_opts;
+        rx2_opts.interval = 49;
+        const auto rx2_args = build_tela_upscale_args("in.mp4", "relayvsr_x2", cfg, "out_2k.mp4", rx2_opts);
+
+        UpscaleOptions sv_opts;
+        sv_opts.scale = 3.0;
+        sv_opts.quant = "bf16";
+        sv_opts.color_fix = "wavelet";
+        sv_opts.batch = 9;
+        sv_opts.tile = 512;
+        sv_opts.vram_budget_override = "3gb";
+        const auto sv_args = build_tela_upscale_args("in.mp4", "seedvr2_7b", cfg, "out_sv.mp4", sv_opts);
+
+        auto find_upscaler_spec = [](const std::vector<std::string>& a) -> std::string {
+            for (size_t i = 0; i + 1 < a.size(); ++i) {
+                if (a[i] == "--upscaler") return a[i + 1];
+            }
+            return {};
+        };
+        const std::string rx4_spec = find_upscaler_spec(rx4_args);
+        const std::string rx2_spec = find_upscaler_spec(rx2_args);
+        const std::string sv_spec = find_upscaler_spec(sv_args);
+        tr.check("upscaler.relayvsr_and_seedvr2_bundle_and_args",
+                 b_rx2.available() && b_rx4.available() && b_s3b.available() && b_s7b.available() &&
+                 !b_sharp.available() &&
+                 rx4_spec.find(":x4:") != std::string::npos &&
+                 rx4_spec.find("relayvsr_flash_vae_x4_fp32.safetensors") != std::string::npos &&
+                 rx2_spec.find(":interval=49") != std::string::npos &&
+                 sv_spec.find(":x3:") != std::string::npos &&
+                 sv_spec.find(":quant=bf16") != std::string::npos &&
+                 sv_spec.find(":color-fix=wavelet") != std::string::npos &&
+                 sv_spec.find(":batch=9") != std::string::npos &&
+                 sv_spec.find(":tile=512") != std::string::npos &&
+                 contains_arg(sv_args, "--vram-budget") &&
+                 contains_arg(sv_args, "3gb"));
     }
 
     // 5. Execution Planner: 96GB split vs 8GB low-VRAM streaming
@@ -503,6 +548,71 @@ int run_kitty_preview_cmd(const std::vector<std::string>& args) {
     return 0;
 }
 
+int run_upscale_cmd(const std::vector<std::string>& args) {
+    std::string input;
+    std::string output;
+    std::string engine = "relayvsr_x2";
+    directstudio::UpscaleOptions opts;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--upscale" && i + 1 < args.size()) {
+            input = args[++i];
+        } else if (args[i] == "--engine" && i + 1 < args.size()) {
+            engine = args[++i];
+        } else if (args[i] == "--scale" && i + 1 < args.size()) {
+            try { opts.scale = std::stod(args[++i]); } catch (...) {}
+        } else if (args[i] == "--quant" && i + 1 < args.size()) {
+            opts.quant = args[++i];
+        } else if (args[i] == "--color-fix" && i + 1 < args.size()) {
+            opts.color_fix = args[++i];
+        } else if (args[i] == "--interval" && i + 1 < args.size()) {
+            try { opts.interval = std::stoi(args[++i]); } catch (...) {}
+        } else if (args[i] == "--vram-budget" && i + 1 < args.size()) {
+            opts.vram_budget_override = args[++i];
+        } else if (args[i] == "-o" && i + 1 < args.size()) {
+            output = args[++i];
+        }
+    }
+    if (input.empty()) {
+        std::cerr << "Usage: directstudio-cli --upscale <input> [--engine relayvsr_x2|relayvsr_x4|seedvr2_3b|seedvr2_7b|seedvr2_7b_sharp] [--scale N] [--quant int8|bf16] [--color-fix lab|wavelet|adain|off] [--interval N] [--vram-budget auto|3gb|6gb] [-o <output>]\n";
+        return 1;
+    }
+    if (output.empty()) {
+        const fs::path ip = directcut::utf8_to_path(input);
+        const std::string ext = directcut::path_to_utf8(ip.extension());
+        output = directcut::path_to_utf8(ip.parent_path() / (directcut::path_to_utf8(ip.stem()) + "_" + engine + (ext.empty() ? ".mp4" : ext)));
+    }
+
+    directstudio::TelaConfig cfg;
+    const auto bundle = directstudio::resolve_upscaler_bundle(engine, cfg);
+    if (!bundle.available()) {
+        std::cerr << "Upscaler weights missing for '" << bundle.engine_id << "':";
+        for (const auto& m : bundle.missing_files) std::cerr << " " << m;
+        std::cerr << "\n";
+        return 1;
+    }
+
+    directstudio::TelaRuntime rt(cfg);
+    const auto uargs = directstudio::build_tela_upscale_args(input, bundle.engine_id, cfg, output, opts);
+    const std::string log_path = output + ".log";
+    const auto rr = rt.run_render_cli(uargs, log_path, 600, nullptr);
+    if (rr.exit_code != 0 || !fs::exists(directcut::utf8_to_path(output))) {
+        std::cerr << "Tela upscale failed (rc=" << rr.exit_code << "). Log: " << log_path << "\n" << rr.error << "\n";
+        return 1;
+    }
+    const auto pb = directstudio::probe_media_file(output, false);
+    std::cout << nlohmann::json({
+        {"ok", true},
+        {"engine", bundle.engine_id},
+        {"inputPath", input},
+        {"outputPath", output},
+        {"width", pb.width},
+        {"height", pb.height},
+        {"wallSec", rr.wall_sec},
+        {"peakVram", rr.perf.peak_vram}
+    }).dump(2) << "\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -544,6 +654,9 @@ int main(int argc, char** argv) {
         if (std::find(args.begin(), args.end(), "--kitty-preview") != args.end()) {
             return run_kitty_preview_cmd(args);
         }
+        if (std::find(args.begin(), args.end(), "--upscale") != args.end()) {
+            return run_upscale_cmd(args);
+        }
         if (std::find(args.begin(), args.end(), "--serve") != args.end()) {
             return run_serve_cmd(args);
         }
@@ -557,7 +670,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "DirectStudio CLI v1.0.0 — Copyright (c) 2026 方知微 (Fang Zhiwei) (@superfang119)\n"
                   << "License: GPL-3.0-or-later OR Commercial (see LICENSE & COMMERCIAL_LICENSE.md)\n"
-                  << "Usage: directstudio-cli [--version | --selftest | --doctor | --kitty-preview <path> [--cols N] [--rows N] [--scale F] | --serve [--port N] [--workspace DIR] | --mcp [--workspace DIR]]\n";
+                  << "Usage: directstudio-cli [--version | --selftest | --doctor | --kitty-preview <path> [--cols N] [--rows N] [--scale F] | --upscale <path> [--engine ID] [--scale F] [--quant int8|bf16] [--color-fix lab|wavelet|adain|off] [--interval N] [--vram-budget auto|3gb|6gb] [-o OUT] | --serve [--port N] [--workspace DIR] | --mcp [--workspace DIR]]\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "Fatal exception: " << e.what() << "\n";

@@ -38,7 +38,7 @@ nlohmann::json prop_arr(const char* desc, nlohmann::json items = {{"type", "stri
 const std::string& StudioMcpEngine::instructions() {
     static const std::string kInst =
         "DirectStudio MCP (38 tools): C++20 local AI video production studio powered by Tela "
-        "(Ideogram 4.6 dev, MiniMax H3, LatentUpscaler, RelayVSR, SeedVR2 7B, RefMod) and DirectCut (.room/.dcut).\n"
+        "(Ideogram 4.6 dev, MiniMax H3, LatentUpscaler, RelayVSR 2x/4x, SeedVR2 3B/7B/7B Sharp, RefMod) and DirectCut (.room/.dcut).\n"
         "Workflow: 1) new_studio_project -> 2) generate_asset_image / import_asset / bake_refmod (Character/Prop/Scene 3-cards) -> "
         "3) add_shot + bind_shot_refs + lint_h3_prompt -> 4) render_shot_draft (544p 4-step fast preview) -> "
         "5) refine_shot (balanced_latent_up 1088p default or refine_7b) -> 6) get_shot_contact_sheet / compare_takes / verify_media_qa -> "
@@ -138,8 +138,8 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"useSkinLora", prop_bool("Attach Ideogram skin texture LoRA (:fold) when loraPath is unset")},
             {"loraPath", prop_str("Optional custom LoRA path or filename")},
             {"loraStrength", prop_num("Optional LoRA weight strength (default 0.75)")},
-            {"upscaleTier", {{"type", "string"}, {"enum", {"none", "relayvsr_x2", "seedvr2_7b"}}, {"description", "Optional chained pixel upscale"}}},
-            {"upscaler", {{"type", "string"}, {"enum", {"none", "relayvsr_x2", "seedvr2_7b"}}, {"description", "Alias of upscaleTier for chained pixel upscale"}}},
+            {"upscaleTier", {{"type", "string"}, {"enum", {"none", "relayvsr_x2", "relayvsr_x4", "seedvr2_3b", "seedvr2_7b", "seedvr2_7b_sharp"}}, {"description", "Optional chained pixel upscale"}}},
+            {"upscaler", {{"type", "string"}, {"enum", {"none", "relayvsr_x2", "relayvsr_x4", "seedvr2_3b", "seedvr2_7b", "seedvr2_7b_sharp"}}, {"description", "Alias of upscaleTier for chained pixel upscale"}}},
             {"outPath", prop_str("Optional explicit output PNG path")}
         },
         {"kind", "prompt"}));
@@ -295,14 +295,25 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "upscale_media",
-        "Run isolated Tela 2D/3D pixel upscaling (`relayvsr_x2` / `relayvsr_x4` / `seedvr2_7b`) without deloading serve workers.",
+        "Run isolated Tela 2D/3D pixel upscaling (RelayVSR 2x/4x & SeedVR2 3B/7B/7B Sharp) without deloading serve workers.",
         {
-            {"inputPath", prop_str("Input image or video path (optional if shotId supplied)")},
+            {"inputPath", prop_str("Input image or video path (optional if assetId or shotId supplied)")},
+            {"assetId", prop_str("Optional studio asset ID to upscale")},
             {"shotId", prop_str("Optional shot ID to upscale its active take and append a new Take")},
-            {"engine", {{"type", "string"}, {"enum", {"relayvsr_x2", "relayvsr_x4", "seedvr2_7b"}}, {"description", "Upscaler engine"}}},
+            {"engine", {{"type", "string"}, {"enum", {"relayvsr_x2", "relayvsr_x4", "seedvr2_3b", "seedvr2_7b", "seedvr2_7b_sharp"}}, {"description", "Upscaler engine"}}},
+            {"scale", prop_num("Optional scale factor (RelayVSR fixed x2/x4; SeedVR2 supports 1.25..4.0)")},
+            {"quant", {{"type", "string"}, {"enum", {"int8", "bf16"}}, {"description", "DiT quantization mode (default int8)"}}},
+            {"colorFix", {{"type", "string"}, {"enum", {"lab", "wavelet", "adain", "off"}}, {"description", "SeedVR2 color-fix mode (default lab)"}}},
             {"interval", prop_int("RelayVSR keyframe interval (default 15, fast 49)")},
-            {"colorFix", {{"type", "string"}, {"enum", {"lab", "wavelet", "adain", "off"}}, {"description", "SeedVR2 color-fix mode"}}},
-            {"vramBudget", prop_str("Optional VRAM budget override")},
+            {"detail", prop_num("Optional detail preservation 0.0..1.0")},
+            {"batch", prop_int("Optional SeedVR2 video batch frame size (4k+1)")},
+            {"overlap", prop_int("Optional SeedVR2 temporal overlap frames")},
+            {"tile", prop_int("Optional spatial tile size in pixels")},
+            {"tileOverlap", prop_int("Optional spatial tile overlap in pixels")},
+            {"noise", prop_num("Optional SeedVR2 conditioning noise level")},
+            {"seed", prop_int("Optional deterministic seed")},
+            {"vramBudget", prop_str("Optional VRAM budget override (e.g. auto, 3gb, 6gb, 8gb)")},
+            {"autoImport", prop_bool("Automatically register upscaled media into project asset library (sync mode)")},
             {"async", prop_bool("Enqueue asynchronously (default false)")},
             {"outPath", prop_str("Optional explicit output path")}
         }));

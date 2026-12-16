@@ -65,6 +65,30 @@ std::string build_upscaler_spec(const std::string& ckpt, const std::string& scal
     return spec;
 }
 
+std::string format_decimal_trim(double v) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2) << v;
+    std::string s = oss.str();
+    while (!s.empty() && s.back() == '0') s.pop_back();
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    return s.empty() ? "0" : s;
+}
+
+std::string normalize_upscaler_engine(const std::string& engine) {
+    const std::string low = lower_ascii(engine);
+    if (low == "relayvsr_x4" || low == "relayvsr-x4" || low == "relay_x4") return "relayvsr_x4";
+    if (low == "seedvr2_3b" || low == "seedvr2-3b" || low == "seedvr_3b") return "seedvr2_3b";
+    if (low == "seedvr2_7b_sharp" || low == "seedvr2-7b-sharp" || low == "seedvr_7b_sharp") return "seedvr2_7b_sharp";
+    if (low == "seedvr2_7b" || low == "seedvr2-7b" || low == "seedvr_7b") return "seedvr2_7b";
+    return "relayvsr_x2";
+}
+
+bool is_upscaler_engine_id(const std::string& up) {
+    const std::string low = lower_ascii(up);
+    return low == "relayvsr_x2" || low == "relayvsr_x4" ||
+           low == "seedvr2_3b" || low == "seedvr2_7b" || low == "seedvr2_7b_sharp";
+}
+
 std::string read_env_utf8(const char* name) {
 #ifdef _WIN32
     if (!name) return {};
@@ -249,6 +273,213 @@ ResolvedImageModelBundle resolve_image_model_bundle(const std::string& model_id,
     out.text_quant = infer_text_quant_from_filename(out.text_encoder_path.empty() ? cfg.ideogram_text_encoder : out.text_encoder_path);
     out.detected_quant_label = quant_label_from_dit(out.dit_quant);
     return out;
+}
+
+ResolvedUpscalerBundle resolve_upscaler_bundle(const std::string& engine, const TelaConfig& cfg) {
+    ResolvedUpscalerBundle out;
+    out.engine_id = normalize_upscaler_engine(engine);
+
+    std::vector<std::string> roots;
+    auto push_root = [&](const std::string& r) {
+        if (r.empty()) return;
+        for (const auto& ex : roots) {
+            if (ex == r) return;
+        }
+        roots.push_back(r);
+    };
+    push_root(read_env_utf8("TELA_MODELS"));
+    push_root(read_env_utf8("COMFYUI_MODELS"));
+    push_root(cfg.models_dir);
+    push_root(cfg.comfyui_models_dir);
+
+    const std::vector<std::string> relay_ckpt_subdirs = {"diffusion_models/Relayvsr", "diffusion_models/relayvsr", "diffusion_models"};
+    const std::vector<std::string> relay_vae_subdirs = {"vae", "vae/Relayvsr", "vae/relayvsr"};
+    const std::vector<std::string> sv_ckpt_subdirs = {"diffusion_models/Seedvr2", "diffusion_models/seedvr2", "SEEDVR2", "diffusion_models"};
+    const std::vector<std::string> sv_vae_subdirs = {"vae/Seedvr2", "vae/seedvr2", "vae", "SEEDVR2"};
+    const std::vector<std::string> sv_vae_files = {"seedvr2_ema_vae_fp16.safetensors", "ema_vae_fp16.safetensors"};
+
+    if (out.engine_id == "relayvsr_x4") {
+        out.family = "relayvsr";
+        out.default_scale = 4.0;
+        out.checkpoint_path = find_first_existing_model_file(
+            cfg.relayvsr_x4_checkpoint,
+            roots,
+            relay_ckpt_subdirs,
+            {
+                "relayvsr_x4_int8_convrot.safetensors",
+                "relayvsr_x4_lightx2v_int8_convrot.safetensors",
+                "relayvsr_x4_bf16.safetensors"
+            });
+        out.vae_path = find_first_existing_model_file(
+            cfg.relayvsr_x4_vae,
+            roots,
+            relay_vae_subdirs,
+            {"relayvsr_flash_vae_x4_fp32.safetensors", "relayvsr_flash_vae_x4_fp16.safetensors"});
+        if (out.checkpoint_path.empty()) {
+            out.missing_files.push_back("diffusion_models/Relayvsr/relayvsr_x4_int8_convrot.safetensors");
+        }
+        if (out.vae_path.empty()) {
+            out.missing_files.push_back("vae/relayvsr_flash_vae_x4_fp32.safetensors");
+        }
+    } else if (out.engine_id == "seedvr2_3b") {
+        out.family = "seedvr2";
+        out.default_scale = 2.0;
+        out.checkpoint_path = find_first_existing_model_file(
+            cfg.seedvr2_3b_checkpoint,
+            roots,
+            sv_ckpt_subdirs,
+            {
+                "seedvr2_3b_int8_convrot.safetensors",
+                "seedvr2_3b_bf16.safetensors",
+                "seedvr2_ema_3b_fp16.safetensors",
+                "seedvr2_ema_3b_fp8_e4m3fn.safetensors"
+            });
+        out.vae_path = find_first_existing_model_file(cfg.seedvr2_vae, roots, sv_vae_subdirs, sv_vae_files);
+        if (out.checkpoint_path.empty()) {
+            out.missing_files.push_back("diffusion_models/Seedvr2/seedvr2_3b_int8_convrot.safetensors");
+        }
+        if (out.vae_path.empty()) {
+            out.missing_files.push_back("vae/Seedvr2/seedvr2_ema_vae_fp16.safetensors");
+        }
+    } else if (out.engine_id == "seedvr2_7b") {
+        out.family = "seedvr2";
+        out.default_scale = 2.0;
+        out.checkpoint_path = find_first_existing_model_file(
+            cfg.seedvr2_7b_checkpoint,
+            roots,
+            sv_ckpt_subdirs,
+            {
+                "seedvr2_7b_int8_convrot.safetensors",
+                "seedvr2_7b_bf16.safetensors",
+                "seedvr2_ema_7b_fp16.safetensors"
+            });
+        out.vae_path = find_first_existing_model_file(cfg.seedvr2_vae, roots, sv_vae_subdirs, sv_vae_files);
+        if (out.checkpoint_path.empty()) {
+            out.missing_files.push_back("diffusion_models/Seedvr2/seedvr2_7b_int8_convrot.safetensors");
+        }
+        if (out.vae_path.empty()) {
+            out.missing_files.push_back("vae/Seedvr2/seedvr2_ema_vae_fp16.safetensors");
+        }
+    } else if (out.engine_id == "seedvr2_7b_sharp") {
+        out.family = "seedvr2";
+        out.default_scale = 2.0;
+        out.checkpoint_path = find_first_existing_model_file(
+            cfg.seedvr2_7b_sharp_checkpoint,
+            roots,
+            sv_ckpt_subdirs,
+            {
+                "seedvr2_7b_sharp_int8_convrot.safetensors",
+                "seedvr2_7b_sharp_bf16.safetensors",
+                "seedvr2_ema_7b_sharp_fp16.safetensors",
+                "seedvr2_ema_7b_sharp_bf16.safetensors",
+                "seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors"
+            });
+        out.vae_path = find_first_existing_model_file(cfg.seedvr2_vae, roots, sv_vae_subdirs, sv_vae_files);
+        if (out.checkpoint_path.empty()) {
+            out.missing_files.push_back("diffusion_models/Seedvr2/seedvr2_7b_sharp_(int8_convrot|bf16).safetensors");
+        }
+        if (out.vae_path.empty()) {
+            out.missing_files.push_back("vae/Seedvr2/seedvr2_ema_vae_fp16.safetensors");
+        }
+    } else {
+        out.engine_id = "relayvsr_x2";
+        out.family = "relayvsr";
+        out.default_scale = 2.0;
+        out.checkpoint_path = find_first_existing_model_file(
+            cfg.relayvsr_x2_checkpoint,
+            roots,
+            relay_ckpt_subdirs,
+            {
+                "relayvsr_x2_lightx2v_int8_convrot.safetensors",
+                "relayvsr_x2_int8_convrot.safetensors",
+                "relayvsr_x2_bf16.safetensors"
+            });
+        out.vae_path = find_first_existing_model_file(
+            cfg.relayvsr_x2_vae,
+            roots,
+            relay_vae_subdirs,
+            {"relayvsr_flash_vae_x2_fp32.safetensors", "relayvsr_flash_vae_x2_fp16.safetensors"});
+        if (out.checkpoint_path.empty()) {
+            out.missing_files.push_back("diffusion_models/Relayvsr/relayvsr_x2_lightx2v_int8_convrot.safetensors");
+        }
+        if (out.vae_path.empty()) {
+            out.missing_files.push_back("vae/relayvsr_flash_vae_x2_fp32.safetensors");
+        }
+    }
+
+    const std::string q_src = !out.checkpoint_path.empty()
+        ? out.checkpoint_path
+        : (out.engine_id == "relayvsr_x4" ? cfg.relayvsr_x4_checkpoint
+           : out.engine_id == "seedvr2_3b" ? cfg.seedvr2_3b_checkpoint
+           : out.engine_id == "seedvr2_7b" ? cfg.seedvr2_7b_checkpoint
+           : out.engine_id == "seedvr2_7b_sharp" ? cfg.seedvr2_7b_sharp_checkpoint
+           : cfg.relayvsr_x2_checkpoint);
+    out.default_quant = (lower_ascii(q_src).find("bf16") != std::string::npos) ? "bf16" : "int8";
+    out.detected_quant_label = (out.default_quant == "bf16") ? "BF16" : "INT8";
+    return out;
+}
+
+std::string build_tela_upscaler_spec_string(
+    const std::string& engine,
+    const TelaConfig& cfg,
+    const UpscaleOptions& opts) {
+    const ResolvedUpscalerBundle bundle = resolve_upscaler_bundle(engine, cfg);
+    std::string ckpt = bundle.checkpoint_path;
+    if (ckpt.empty()) {
+        if (bundle.engine_id == "relayvsr_x4") ckpt = cfg.relayvsr_x4_checkpoint;
+        else if (bundle.engine_id == "seedvr2_3b") ckpt = cfg.seedvr2_3b_checkpoint;
+        else if (bundle.engine_id == "seedvr2_7b") ckpt = cfg.seedvr2_7b_checkpoint;
+        else if (bundle.engine_id == "seedvr2_7b_sharp") ckpt = cfg.seedvr2_7b_sharp_checkpoint;
+        else ckpt = cfg.relayvsr_x2_checkpoint;
+    }
+    std::string vae = bundle.vae_path;
+    if (vae.empty()) {
+        if (bundle.engine_id == "relayvsr_x4") vae = cfg.relayvsr_x4_vae;
+        else if (bundle.family == "seedvr2") vae = cfg.seedvr2_vae;
+        else vae = cfg.relayvsr_x2_vae;
+    }
+
+    double eff_scale = bundle.default_scale;
+    if (bundle.family == "seedvr2" && opts.scale > 0.0) {
+        eff_scale = std::clamp(opts.scale, 1.25, 4.0);
+    }
+    std::string scale_tok;
+    if (std::abs(eff_scale - std::round(eff_scale)) < 0.01) {
+        scale_tok = "x" + std::to_string(static_cast<int>(std::lround(eff_scale)));
+    } else {
+        scale_tok = "x" + format_decimal_trim(eff_scale);
+    }
+
+    const std::string q = (lower_ascii(opts.quant) == "bf16") ? "bf16" : "int8";
+    std::string extra = "quant=" + q;
+
+    if (bundle.family == "seedvr2") {
+        const std::string cf_low = lower_ascii(opts.color_fix);
+        const std::string cf = (cf_low == "wavelet" || cf_low == "adain" || cf_low == "off") ? cf_low : "lab";
+        extra += ":color-fix=" + cf;
+        if (opts.batch > 0) extra += ":batch=" + std::to_string(opts.batch);
+        if (opts.overlap > 0) extra += ":overlap=" + std::to_string(opts.overlap);
+        if (opts.noise >= 0.0) extra += ":noise=" + format_decimal_trim(std::clamp(opts.noise, 0.0, 1.0));
+    } else {
+        if (opts.interval > 0 && opts.interval != 15) {
+            extra += ":interval=" + std::to_string(opts.interval);
+        }
+    }
+
+    if (opts.detail >= 0.0) {
+        extra += ":detail=" + format_decimal_trim(std::clamp(opts.detail, 0.0, 1.0));
+    }
+    if (opts.tile > 0) {
+        extra += ":tile=" + std::to_string(opts.tile);
+        if (opts.tile_overlap > 0) {
+            extra += ":tile-overlap=" + std::to_string(opts.tile_overlap);
+        }
+    }
+    if (opts.seed > 0) {
+        extra += ":seed=" + std::to_string(opts.seed);
+    }
+
+    return build_upscaler_spec(ckpt, scale_tok, vae, extra);
 }
 
 int align_h3_frames(int frames) {
@@ -519,17 +750,20 @@ std::vector<std::string> build_tela_render_args(
         }
 
         const std::string up = lower_ascii(shot.upscale_after);
-        const bool do_7b = (up == "seedvr2_7b") || (up != "relayvsr_x2" && tier == QualityTier::Refine7B);
-        const bool do_rv = (up == "relayvsr_x2") || (up != "seedvr2_7b" && tier == QualityTier::BalancedLatentUp);
-        if (do_7b && !cfg.seedvr2_7b_checkpoint.empty()) {
+        std::string target_up;
+        if (is_upscaler_engine_id(up)) {
+            target_up = up;
+        } else if (up == "none" || up.empty()) {
+            if (tier == QualityTier::Refine7B) target_up = "seedvr2_7b";
+            else if (tier == QualityTier::BalancedLatentUp) target_up = "relayvsr_x2";
+        }
+        if (!target_up.empty()) {
+            UpscaleOptions uopts;
+            uopts.color_fix = "lab";
+            uopts.seed = shot.seed;
             args.insert(args.end(), {
                 "--upscaler",
-                build_upscaler_spec(cfg.seedvr2_7b_checkpoint, "x2", cfg.seedvr2_vae, "quant=int8:color-fix=lab:seed=" + std::to_string(shot.seed))
-            });
-        } else if (do_rv && !cfg.relayvsr_x2_checkpoint.empty()) {
-            args.insert(args.end(), {
-                "--upscaler",
-                build_upscaler_spec(cfg.relayvsr_x2_checkpoint, "x2", cfg.relayvsr_x2_vae, "quant=int8:seed=" + std::to_string(shot.seed))
+                build_tela_upscaler_spec_string(target_up, cfg, uopts)
             });
         }
         if (!budget.empty() && budget != "auto") {
@@ -643,9 +877,12 @@ std::vector<std::string> build_tela_render_args(
         // Empirical sweet spot: 0.89s latent upscale, near-native LapVar, zero deload!
         args.insert(args.end(), {"--latent-upscaler", cfg.latent_upscaler_3d});
     } else if (tier == QualityTier::Refine7B && !cfg.seedvr2_7b_checkpoint.empty()) {
+        UpscaleOptions uopts;
+        uopts.color_fix = "lab";
+        uopts.seed = shot.seed;
         args.insert(args.end(), {
             "--upscaler",
-            build_upscaler_spec(cfg.seedvr2_7b_checkpoint, "x2", cfg.seedvr2_vae, "quant=int8:color-fix=lab:seed=" + std::to_string(shot.seed))
+            build_tela_upscaler_spec_string("seedvr2_7b", cfg, uopts)
         });
     }
 
@@ -661,32 +898,36 @@ std::vector<std::string> build_tela_upscale_args(
     const std::string& engine,
     const TelaConfig& cfg,
     const std::string& output_path,
-    int interval,
-    const std::string& color_fix,
-    const std::string& vram_budget_override) {
+    const UpscaleOptions& opts) {
     std::vector<std::string> args = {"-i", input_path};
-    std::string spec;
-    if (engine == "seedvr2_7b") {
-        const std::string cf = color_fix.empty() ? "lab" : color_fix;
-        spec = build_upscaler_spec(cfg.seedvr2_7b_checkpoint, "x2", cfg.seedvr2_vae, "quant=int8:color-fix=" + cf);
-    } else if (engine == "relayvsr_x4") {
-        spec = "relayvsr_x4_int8_convrot.safetensors:x4:quant=int8";
-    } else {
-        const std::string extra = (interval > 0 && interval != 15) ? ("quant=int8:interval=" + std::to_string(interval)) : "quant=int8";
-        spec = build_upscaler_spec(cfg.relayvsr_x2_checkpoint, "x2", cfg.relayvsr_x2_vae, extra);
-    }
+    const std::string spec = build_tela_upscaler_spec_string(engine, cfg, opts);
     const std::string pmode = (cfg.preview_mode == "off" || cfg.preview_mode == "auto" || cfg.preview_mode == "on")
         ? cfg.preview_mode : std::string("on");
     args.insert(args.end(), {"--upscaler", spec, "--preview", pmode});
     if (pmode != "off" && std::abs(cfg.preview_scale - 1.0) > 0.01) {
         args.insert(args.end(), {"--preview-scale", format_decimal_2(std::clamp(cfg.preview_scale, 0.5, 4.0))});
     }
-    const std::string budget = !vram_budget_override.empty() ? vram_budget_override : cfg.vram_budget;
+    const std::string budget = !opts.vram_budget_override.empty() ? opts.vram_budget_override : cfg.vram_budget;
     if (!budget.empty() && budget != "auto") {
         args.insert(args.end(), {"--vram-budget", budget});
     }
     args.insert(args.end(), {"-o", output_path});
     return args;
+}
+
+std::vector<std::string> build_tela_upscale_args(
+    const std::string& input_path,
+    const std::string& engine,
+    const TelaConfig& cfg,
+    const std::string& output_path,
+    int interval,
+    const std::string& color_fix,
+    const std::string& vram_budget_override) {
+    UpscaleOptions opts;
+    opts.interval = interval;
+    opts.color_fix = color_fix;
+    opts.vram_budget_override = vram_budget_override;
+    return build_tela_upscale_args(input_path, engine, cfg, output_path, opts);
 }
 
 ServePayloadResult build_serve_payload_safe(const StudioShot& shot, bool allow_upscaler_in_serve) {

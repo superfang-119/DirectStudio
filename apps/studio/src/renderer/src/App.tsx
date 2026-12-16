@@ -18,6 +18,7 @@ import {
   type StudioAsset,
   type StudioStateSnapshot,
   type TelaHardwareStatus,
+  type UpscalerEngineId,
   type WorkspaceMode
 } from '@shared/studioTypes'
 import { AssetSidebar } from './components/AssetSidebar'
@@ -26,6 +27,7 @@ import { MonitorStage } from './components/MonitorStage'
 import { ShotInspector } from './components/ShotInspector'
 import { StoryboardDock } from './components/StoryboardDock'
 import { TopBar } from './components/TopBar'
+import { UpscaleStudioView, type UpscaleRunResult } from './components/UpscaleStudioView'
 
 export const App: React.FC = () => {
   const [state, setState] = useState<StudioStateSnapshot | null>(null)
@@ -35,6 +37,7 @@ export const App: React.FC = () => {
   const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, port: 47921, url: '', toolCount: 38 })
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('video')
+  const [upscalePreselectAssetId, setUpscalePreselectAssetId] = useState('')
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null)
 
@@ -156,7 +159,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey)
   }, [runAction, mcpModalConfigs, showTelaModal, showGenModal, showAboutModal, kittyModalData])
 
-  const handleInspectKitty = async (args: { assetId?: string; shotId?: string; title: string }) => {
+  const handleInspectKitty = async (args: { assetId?: string; shotId?: string; path?: string; title: string }) => {
     const r = await runAction<{
       width: number
       height: number
@@ -170,6 +173,7 @@ export const App: React.FC = () => {
     }>('inspect_asset_frame', {
       ...(args.assetId ? { assetId: args.assetId } : {}),
       ...(args.shotId ? { shotId: args.shotId } : {}),
+      ...(args.path ? { path: args.path } : {}),
       kittyPreview: true,
       kittyCols: 60
     })
@@ -332,22 +336,19 @@ export const App: React.FC = () => {
             const found = st.ok ? st.data?.project.assets.find((x) => x.id === res.assetId) || null : null
             return found
           }}
-          onUpscaleAsset={async (asset, engine) => {
-            const r = await runAction<{ outputPath: string }>(
+          onUpscaleAsset={async (asset, engine: UpscalerEngineId) => {
+            const r = await runAction<{ outputPath: string; importedAssetId?: string }>(
               'upscale_media',
-              { inputPath: asset.filePath, engine, async: false },
+              { inputPath: asset.filePath, assetId: asset.id, engine, autoImport: true, async: false },
               `已完成 ${engine} 图片超分`
             )
-            if (r?.outputPath) {
-              const imp = await runAction<{ assetId: string }>(
-                'import_asset',
-                { path: r.outputPath, kind: asset.kind, name: `${asset.name}_${engine}` },
-                `超分图已入库: ${asset.name}_${engine}`
-              )
-              if (imp?.assetId) {
-                await runAction('set_studio_ui', { selectedAssetId: imp.assetId }, undefined, false)
-              }
+            if (r?.importedAssetId) {
+              await runAction('set_studio_ui', { selectedAssetId: r.importedAssetId }, undefined, false)
             }
+          }}
+          onOpenUpscaleWithAsset={(asset) => {
+            setUpscalePreselectAssetId(asset.id)
+            setWorkspaceMode('upscale')
           }}
           onBakeRefMod={async (a) => {
             await runAction('bake_refmod', { refAssetId: a.id, name: `rm_${a.name}`, description: a.prompt || a.name }, `RefMod 烘焙完成: ${a.name}`)
@@ -372,6 +373,69 @@ export const App: React.FC = () => {
           }}
           onOpenFolder={(p) => void window.directStudio.openPath(p)}
           onDeleteAsset={(id) => void runAction('delete_asset', { assetId: id }, '已移除资产')}
+        />
+      ) : workspaceMode === 'upscale' ? (
+        <UpscaleStudioView
+          assets={assets}
+          shots={shots}
+          preselectedAssetId={upscalePreselectAssetId}
+          busy={busy}
+          hwStatus={hwStatus}
+          previewConfig={state?.previewConfig || null}
+          livePreview={livePreview}
+          onUpdatePreviewConfig={async (patch) => {
+            await runAction('set_studio_ui', patch, undefined, false)
+          }}
+          onRunUpscale={async (req) => {
+            const res = await runAction<UpscaleRunResult>(
+              'upscale_media',
+              {
+                inputPath: req.inputPath,
+                ...(req.assetId ? { assetId: req.assetId } : {}),
+                engine: req.engine,
+                ...(req.scale ? { scale: req.scale } : {}),
+                quant: req.quant,
+                ...(req.colorFix ? { colorFix: req.colorFix } : {}),
+                ...(req.interval ? { interval: req.interval } : {}),
+                ...(req.detail !== undefined ? { detail: req.detail } : {}),
+                ...(req.batch ? { batch: req.batch } : {}),
+                ...(req.overlap ? { overlap: req.overlap } : {}),
+                ...(req.tile ? { tile: req.tile } : {}),
+                ...(req.tileOverlap ? { tileOverlap: req.tileOverlap } : {}),
+                ...(req.noise !== undefined ? { noise: req.noise } : {}),
+                ...(req.seed ? { seed: req.seed } : {}),
+                vramBudget: req.vramBudget,
+                autoImport: req.autoImport,
+                async: false
+              },
+              `超分完成 (${req.engine})`
+            )
+            return res
+          }}
+          onInspectKittyPath={async (filePath, title) => {
+            await handleInspectKitty({ path: filePath, title })
+          }}
+          onCreateShotFromUpscaledImage={async (filePath, title, w, h) => {
+            const imp = await runAction<{ assetId: string }>('import_asset', {
+              path: filePath,
+              kind: 'scene',
+              name: title.slice(0, 40)
+            })
+            const addRes = await runAction<{ shotId: string }>('add_shot', {
+              title: title.slice(0, 40),
+              mode: 'i2va',
+              width: w > 0 ? w : 1920,
+              height: h > 0 ? h : 1088,
+              frames: 56,
+              prompt: 'Crisp high-resolution sunlit scene with smooth natural camera movement and ambient sound.'
+            })
+            if (addRes?.shotId && imp?.assetId) {
+              await runAction('bind_shot_refs', { shotId: addRes.shotId, firstFrameAssetId: imp.assetId }, undefined, false)
+              await runAction('set_studio_ui', { selectedShotId: addRes.shotId }, '已以超分图新建 I2VA 镜头并切回制片', false)
+              setWorkspaceMode('video')
+            }
+          }}
+          onOpenFolder={(p) => void window.directStudio.openPath(p)}
         />
       ) : (
         <>
@@ -527,9 +591,22 @@ export const App: React.FC = () => {
                   释放全部显存
                 </button>
               </div>
-              <div className="code-block">
+              <div className="code-block" style={{ marginBottom: 10 }}>
                 {JSON.stringify(hwStatus?.workers || [], null, 2)}
               </div>
+              {hwStatus?.upscalerModels && hwStatus.upscalerModels.length > 0 && (
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: 6, fontSize: 12 }}>🔍 RelayVSR &amp; SeedVR2 超分权重自检</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {hwStatus.upscalerModels.map((u) => (
+                      <span key={u.id} className="status-pill" style={{ fontSize: 11 }}>
+                        <span className={`dot ${u.available ? '' : 'warn'}`} />
+                        <span>{u.label} ({u.available ? u.detectedQuant || 'INT8' : '缺失'})</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

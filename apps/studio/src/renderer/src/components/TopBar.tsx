@@ -97,6 +97,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             🎨 AI 绘图
           </button>
+          <button
+            className={`mode-switch-btn ${workspaceMode === 'upscale' ? 'active' : ''}`}
+            data-testid="mode-upscale"
+            onClick={() => onChangeWorkspaceMode('upscale')}
+            title="RelayVSR (2×/4×) 与 SeedVR2 (3B/7B/Sharp) 2D/3D 独立超分放大工作台"
+          >
+            🔍 超分放大
+          </button>
         </div>
         <button className="btn btn-xs" onClick={onNewProject} disabled={busy}>新建</button>
         <button className="btn btn-xs" onClick={onOpenProject} disabled={busy}>打开</button>

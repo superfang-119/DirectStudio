@@ -472,7 +472,11 @@ nlohmann::json to_json(const TelaConfig& c) {
         {"latentUpscaler3d", c.latent_upscaler_3d},
         {"relayvsrX2Checkpoint", c.relayvsr_x2_checkpoint},
         {"relayvsrX2Vae", c.relayvsr_x2_vae},
+        {"relayvsrX4Checkpoint", c.relayvsr_x4_checkpoint},
+        {"relayvsrX4Vae", c.relayvsr_x4_vae},
+        {"seedvr23bCheckpoint", c.seedvr2_3b_checkpoint},
         {"seedvr27bCheckpoint", c.seedvr2_7b_checkpoint},
+        {"seedvr27bSharpCheckpoint", c.seedvr2_7b_sharp_checkpoint},
         {"seedvr2Vae", c.seedvr2_vae},
         {"vramBudget", c.vram_budget},
         {"preloadCodecs", c.preload_codecs},
@@ -503,7 +507,11 @@ TelaConfig tela_config_from_json(const nlohmann::json& j) {
     read_opt(j, "latentUpscaler3d", c.latent_upscaler_3d);
     read_opt(j, "relayvsrX2Checkpoint", c.relayvsr_x2_checkpoint);
     read_opt(j, "relayvsrX2Vae", c.relayvsr_x2_vae);
+    read_opt(j, "relayvsrX4Checkpoint", c.relayvsr_x4_checkpoint);
+    read_opt(j, "relayvsrX4Vae", c.relayvsr_x4_vae);
+    read_opt(j, "seedvr23bCheckpoint", c.seedvr2_3b_checkpoint);
     read_opt(j, "seedvr27bCheckpoint", c.seedvr2_7b_checkpoint);
+    read_opt(j, "seedvr27bSharpCheckpoint", c.seedvr2_7b_sharp_checkpoint);
     read_opt(j, "seedvr2Vae", c.seedvr2_vae);
     read_opt(j, "vramBudget", c.vram_budget);
     read_opt(j, "preloadCodecs", c.preload_codecs);

@@ -45,7 +45,8 @@ DirectStudio automatically discovers standard Comfy-Org / Tela model files and i
 | **Ideogram 4.6 dev** | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) | `ideogram_4.6_(int8_convrot\|bf16).safetensors` | `qwen3vl_8b_(int8_convrot\|bf16).safetensors` | `flux2-vae.safetensors` |
 - ⚡ **Adaptive Tela Orchestration (Preventing `deload` Thrashing)**: Automatically detects GPU capabilities via `tela.exe --doctor` (`high_vram_split_workers` on 48GB+ GPUs to isolate pixel upscalers from resident generators, or adaptive `--vram-budget` streaming on 8–24GB GPUs).
 - 🛡️ **Built-in Prompt & Alignment Guardrails**: Automatically snaps frame counts to the `17k + 5` (`[5, 362]`) grid, aligns dimensions to multiples of 32, strips buggy image presets, and flags negative phrases prohibited under `CFG=1.0` in real time.
-- 🔍 **Draft 544p → Refine 1088p + Inline Kitty Preview**: Iterate fast at 544p, upgrade winning shots via `LatentUp 1088p`, `Native 1088p`, or `SeedVR2 7B`, stream Tela `--preview on` (`TELA_PREVIEW_PROTO=kitty`) live HUD/frames directly into the darkroom canvas or emit standard `\x1b_G...;\x1b\\` inline Kitty graphics via `directstudio-cli --kitty-preview` & `inspect_asset_frame(kittyPreview=true)`.
+- 🔍 **Dedicated 2D / 3D Upscale Studio (RelayVSR 2×/4× & SeedVR2 3B/7B/7B Sharp)**: Dedicated 3-column upscaling workbench (`directstudio-cli --upscale`, MCP `upscale_media`, and desktop **🔍 超分放大** tab) supporting both still images and videos, auto-discovering RelayVSR (`x2` / `x4` Flash VAE) and SeedVR2 (`3B` / `7B` / `7B Sharp` + EMA FP16 VAE) weights (ignoring incomplete `.download` fragments), custom scaling (`1.25×–4×`), `INT8` / `BF16`, `color-fix=lab|wavelet|adain|off`, RelayVSR `:interval=15|49`, spatial `tile` / `batch`, `3gb` low-VRAM streaming, split-wipe before/after comparison, and isolated execution preventing `deloaded base generator`.
+- 🐱 **Draft 544p → Refine 1088p + Inline Kitty Preview**: Iterate fast at 544p, upgrade winning shots via `LatentUp 1088p`, `Native 1088p`, or `SeedVR2 7B`, stream Tela `--preview on` (`TELA_PREVIEW_PROTO=kitty`) live HUD/frames directly into the darkroom canvas or emit standard `\x1b_G...;\x1b\\` inline Kitty graphics via `directstudio-cli --kitty-preview` & `inspect_asset_frame(kittyPreview=true)`.
 - 🔄 **One-Click Lossless Handoff to DirectCut**: Export `.room` projects verified by `directcut_core_lib` roundtrip checks and push them directly into a running [DirectCut](https://github.com/superfang-119/DirectCut) instance for timeline editing, transitions, captions, and `-14.0 LUFS` mastering.
 
 ---
@@ -135,10 +136,10 @@ pnpm dist:win
 
 | Gate | Command | Scope |
 |---|---|---|
-| C++20 Core & MCP Self-Test | `pnpm selftest` | `24/24` (`.dstudio` UTF-8 roundtrip, multi-model & edit routing, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
+| C++20 Core & MCP Self-Test | `pnpm selftest` | `25/25` (`.dstudio` UTF-8 roundtrip, multi-model & edit routing, RelayVSR/SeedVR2 bundle & specs, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
 | Frontend Unit Tests | `pnpm test:unit` | `5/5` (frame/32px alignment, resolution×ratio matrix, CFG=1.0 negative detector, media URL & MCP config builder) |
 | Full MCP + Tela E2E | `pnpm test:mcp` | `38/38` tool coverage (`100%`, zero missing) + Stdio parity |
-| CDP Click-Level UI E2E | `pnpm test:ui` | `13/13` real clicks, Image Studio model/resolution/ratio verification, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
+| CDP Click-Level UI E2E | `pnpm test:ui` | `14/14` real clicks, Image Studio + Upscale Studio (RelayVSR & SeedVR2), Kitty preview modal, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
 
 - `native/core/` — Shared lossless `.room` / `.dcut` serialization & verification (`directcut_core_lib`)
 - `native/studio/` — C++20 project state machine, H3/Tela prompt compiler, `TelaRuntime` (`WinHTTP` + `JobObject`), DirectCut bridge

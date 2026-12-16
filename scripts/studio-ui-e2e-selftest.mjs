@@ -980,25 +980,73 @@ async function runSuite(cdp, workspaceDir) {
   await pressKey({ key: 'Escape', code: 'Escape', keyCode: 27 })
   await waitFor(() => evalJson(`!document.querySelector('[data-testid="modal-kitty-preview"]')`), 'modal-kitty-preview esc closed')
 
+  assertCheck(
+    'STUDIO_UI.12_image_studio_models_resolution_and_aspect_ratio',
+    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && editPanelOk && inpaintCanvasOk && kittyControlsOk && kittyModalOk),
+    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h} edit&inpaint=OK kitty=OK`
+  )
+
+  // 13. Dedicated Upscale Studio (RelayVSR 2x/4x & SeedVR2 3B/7B/7B Sharp)
+  await clickSelector('[data-testid="mode-upscale"]')
+  const upscaleMounted = await waitFor(() =>
+    evalJson(`(() => {
+      const root = document.querySelector('[data-testid="region-upscale-studio"]');
+      const grid = document.querySelector('[data-testid="upscaler-engine-grid"]');
+      if (!root || !grid) return null;
+      const hasDotOk = (id) => Boolean(document.querySelector('[data-testid="upscaler-card-' + id + '"] .model-dot.ok'));
+      const hasDotWarn = (id) => Boolean(document.querySelector('[data-testid="upscaler-card-' + id + '"] .model-dot.warn'));
+      return {
+        rx2: hasDotOk('relayvsr_x2'),
+        rx4: hasDotOk('relayvsr_x4'),
+        s3b: hasDotOk('seedvr2_3b'),
+        s7b: hasDotOk('seedvr2_7b'),
+        sharpWarn: hasDotWarn('seedvr2_7b_sharp')
+      };
+    })()`)
+  , 'upscale studio mounted with 5 engines')
+
+  await clickSelector('[data-testid="upscaler-card-relayvsr_x4"]')
+  const relayX4Ok = await waitFor(() =>
+    evalJson(`(() => {
+      const s4 = document.querySelector('[data-testid="upscale-scale-4"]')?.classList.contains('active');
+      const hasInterval = Boolean(document.querySelector('[data-testid="select-upscale-interval"]'));
+      const noColorFix = !document.querySelector('[data-testid="select-upscale-colorfix"]');
+      return (s4 && hasInterval && noColorFix) ? true : null;
+    })()`)
+  , 'relayvsr_x4 panel state')
+
+  await clickSelector('[data-testid="upscaler-card-seedvr2_7b"]')
+  await clickSelector('[data-testid="upscale-scale-3"]')
+  const seedvr7bOk = await waitFor(() =>
+    evalJson(`(() => {
+      const s3 = document.querySelector('[data-testid="upscale-scale-3"]')?.classList.contains('active');
+      const cf = document.querySelector('[data-testid="select-upscale-colorfix"]')?.value;
+      const quant = document.querySelector('[data-testid="select-upscale-quant"]')?.value;
+      return (s3 && cf === 'lab' && quant === 'int8') ? true : null;
+    })()`)
+  , 'seedvr2_7b panel state')
+
+  await captureWindowPng('08_upscale_studio_dark.png')
+
   await clickSelector('[data-testid="mode-video"]')
   const videoRestored = await waitFor(() =>
     evalJson(`Boolean(document.querySelector('[data-testid="region-monitor"]') && document.querySelector('[data-testid="region-storyboard"]'))`)
   , 'video workspace restored')
 
   assertCheck(
-    'STUDIO_UI.12_image_studio_models_resolution_and_aspect_ratio',
-    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && editPanelOk && inpaintCanvasOk && kittyControlsOk && kittyModalOk && videoRestored),
-    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h} edit&inpaint=OK kitty=OK`
+    'STUDIO_UI.13_upscale_studio_relayvsr_and_seedvr2',
+    Boolean(upscaleMounted?.rx2 && upscaleMounted?.rx4 && upscaleMounted?.s3b && upscaleMounted?.s7b && upscaleMounted?.sharpWarn && relayX4Ok && seedvr7bOk && videoRestored),
+    `rx2=${upscaleMounted?.rx2} rx4=${upscaleMounted?.rx4} s3b=${upscaleMounted?.s3b} s7b=${upscaleMounted?.s7b} sharpWarn=${upscaleMounted?.sharpWarn}`
   )
 
-  // 13. Zero Console Errors & Zero Uncaught Exceptions
+  // 14. Zero Console Errors & Zero Uncaught Exceptions
   const zeroErr = consoleErrors.length === 0 && uncaughtExceptions.length === 0
   if (!zeroErr) {
     for (const e of consoleErrors) console.error('  [CONSOLE.ERROR]', e)
     for (const x of uncaughtExceptions) console.error('  [UNCAUGHT]', x)
   }
   assertCheck(
-    'STUDIO_UI.13_zero_console_errors_and_uncaught_exceptions',
+    'STUDIO_UI.14_zero_console_errors_and_uncaught_exceptions',
     zeroErr,
     `exceptions=${uncaughtExceptions.length} consoleErrors=${consoleErrors.length}`
   )
