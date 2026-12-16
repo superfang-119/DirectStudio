@@ -45,7 +45,7 @@ DirectStudio 会自动扫描本地模型目录并根据权重文件名动态匹�
 | **Ideogram 4.6 dev** | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) | `ideogram_4.6_(int8_convrot\|bf16).safetensors` | `qwen3vl_8b_(int8_convrot\|bf16).safetensors` | `flux2-vae.safetensors` |
 - ⚡ **自适应 Tela 显存隔离调度（防 `deload` 驱逐）**：通过 `tela.exe --doctor` 自动体检硬件；48GB+ 大显存启用 `high_vram_split_workers` 将 PIXEL 超分与常驻生成池物理隔离，8–24GB 显存自动下发串行与 `--vram-budget` 流式策略。
 - 🛡️ **导演提示词防坑编译器**：自动对齐 `17k + 5`（`[5, 362]`）视频帧网格与 32px 分辨率、剔除生图预设 Bug，并在导演检查器实时拦截 `CFG=1.0` 禁用负向词（如 `no music`）。
-- 🔍 **Draft 544p → Refine 1088p + 卷帘对比**：先以 544p 极速抽卡试错，锁定构图后一键升级 `LatentUp 1088p`、`Native 1088p` 或 `SeedVR2 7B` 精修，支持监视器 `Draft vs Refine` 卷帘对比、`3×2` 接触表及 `-xerror` 解码/音画漂移质检。
+- 🔍 **Draft 544p → Refine 1088p + Inline Kitty Preview**：支持 544p 抽卡与 1088p / SeedVR2 7B 卷帘对比、原生集成 Tela `--preview on` / `TELA_PREVIEW_PROTO=kitty` 实时进度 HUD 预览流，并提供 CLI（`directstudio-cli --kitty-preview`）与 MCP（`inspect_asset_frame(kittyPreview=true)`）标准 Kitty Graphics Protocol（`\x1b_G...;\x1b\\`）终端内联预览。
 - 🔄 **无损一键送入 DirectCut 精剪**：内嵌 `directcut_core_lib` 双向校验 `.room` 导出，支持一键通知运行中的 [DirectCut](https://github.com/superfang-119/DirectCut) 自动加载时间轴进行转场、12 种文字动效、调色与 `-14.0 LUFS` 母带交付。
 
 ---

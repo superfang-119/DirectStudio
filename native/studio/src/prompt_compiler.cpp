@@ -505,13 +505,18 @@ std::vector<std::string> build_tela_render_args(
             }
         }
 
+        const std::string pmode = (cfg.preview_mode == "off" || cfg.preview_mode == "auto" || cfg.preview_mode == "on")
+            ? cfg.preview_mode : std::string("on");
         args.insert(args.end(), {
             "--size", std::to_string(w) + "x" + std::to_string(h),
             "--frames", "1",
             "--seed", std::to_string(shot.seed),
             "--prompt", shot.prompt,
-            "--preview", "off"
+            "--preview", pmode
         });
+        if (pmode != "off" && std::abs(cfg.preview_scale - 1.0) > 0.01) {
+            args.insert(args.end(), {"--preview-scale", format_decimal_2(std::clamp(cfg.preview_scale, 0.5, 4.0))});
+        }
 
         const std::string up = lower_ascii(shot.upscale_after);
         const bool do_7b = (up == "seedvr2_7b") || (up != "relayvsr_x2" && tier == QualityTier::Refine7B);
@@ -621,13 +626,18 @@ std::vector<std::string> build_tela_render_args(
         if (!d.empty()) args.insert(args.end(), {"--dial", d});
     }
 
+    const std::string pmode = (cfg.preview_mode == "off" || cfg.preview_mode == "auto" || cfg.preview_mode == "on")
+        ? cfg.preview_mode : std::string("on");
     args.insert(args.end(), {
         "--size", std::to_string(gen_w) + "x" + std::to_string(gen_h),
         "--frames", std::to_string(frames),
         "--seed", std::to_string(shot.seed),
         "--prompt", shot.prompt,
-        "--preview", "off"
+        "--preview", pmode
     });
+    if (pmode != "off" && std::abs(cfg.preview_scale - 1.0) > 0.01) {
+        args.insert(args.end(), {"--preview-scale", format_decimal_2(std::clamp(cfg.preview_scale, 0.5, 4.0))});
+    }
 
     if (tier == QualityTier::BalancedLatentUp && !cfg.latent_upscaler_3d.empty()) {
         // Empirical sweet spot: 0.89s latent upscale, near-native LapVar, zero deload!
@@ -665,7 +675,12 @@ std::vector<std::string> build_tela_upscale_args(
         const std::string extra = (interval > 0 && interval != 15) ? ("quant=int8:interval=" + std::to_string(interval)) : "quant=int8";
         spec = build_upscaler_spec(cfg.relayvsr_x2_checkpoint, "x2", cfg.relayvsr_x2_vae, extra);
     }
-    args.insert(args.end(), {"--upscaler", spec, "--preview", "off"});
+    const std::string pmode = (cfg.preview_mode == "off" || cfg.preview_mode == "auto" || cfg.preview_mode == "on")
+        ? cfg.preview_mode : std::string("on");
+    args.insert(args.end(), {"--upscaler", spec, "--preview", pmode});
+    if (pmode != "off" && std::abs(cfg.preview_scale - 1.0) > 0.01) {
+        args.insert(args.end(), {"--preview-scale", format_decimal_2(std::clamp(cfg.preview_scale, 0.5, 4.0))});
+    }
     const std::string budget = !vram_budget_override.empty() ? vram_budget_override : cfg.vram_budget;
     if (!budget.empty() && budget != "auto") {
         args.insert(args.end(), {"--vram-budget", budget});

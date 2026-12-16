@@ -9,7 +9,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
+#include <string_view>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -297,7 +299,8 @@ ProcessRunResult exec_win_process(
     const std::map<std::string, std::string>& env_overrides,
     const std::string& log_path,
     int timeout_sec,
-    const std::atomic<bool>* cancel_flag) {
+    const std::atomic<bool>* cancel_flag,
+    std::function<void(std::string_view)> on_chunk = nullptr) {
     ProcessRunResult res;
 #ifndef _WIN32
     (void)exe_path; (void)args; (void)env_overrides; (void)log_path; (void)timeout_sec; (void)cancel_flag;
@@ -375,6 +378,9 @@ ProcessRunResult exec_win_process(
         char buf[4096];
         DWORD read = 0;
         while (ReadFile(read_pipe, buf, sizeof(buf), &read, nullptr) && read > 0) {
+            if (on_chunk) {
+                on_chunk(std::string_view(buf, read));
+            }
             captured.append(buf, read);
         }
         CloseHandle(read_pipe);
@@ -405,7 +411,7 @@ ProcessRunResult exec_win_process(
 
     res.exit_code = static_cast<int>(exit_code);
     res.wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    res.output = std::move(captured);
+    res.output = strip_kitty_and_ansi(captured);
     res.perf = parse_tela_perf(res.output);
 
     if (!log_path.empty()) {
@@ -631,8 +637,16 @@ std::map<std::string, std::string> TelaRuntime::build_child_env() const {
     std::map<std::string, std::string> env;
     if (!config_.models_dir.empty()) env["TELA_MODELS"] = config_.models_dir;
     if (!config_.comfyui_models_dir.empty()) env["COMFYUI_MODELS"] = config_.comfyui_models_dir;
+    if (!config_.preview_proto.empty() && config_.preview_proto != "off") {
+        env["TELA_PREVIEW_PROTO"] = config_.preview_proto;
+    }
     env["TELA_OVERWRITE"] = "1";
     return env;
+}
+
+LivePreviewSnapshot TelaRuntime::live_preview() const {
+    std::lock_guard<std::mutex> lk(preview_mu_);
+    return live_preview_;
 }
 
 TelaHardwareInfo TelaRuntime::run_doctor() const {
@@ -730,20 +744,50 @@ ProcessRunResult TelaRuntime::run_render_cli(
     const std::atomic<bool>* cancel_flag) const {
     std::string exe_path;
     std::map<std::string, std::string> env_map;
+    std::string proto_snap;
     {
         std::lock_guard<std::mutex> lk(mu_);
         exe_path = config_.tela_exe;
         env_map = build_child_env();
+        proto_snap = config_.preview_proto;
     }
 
+    const bool is_raw_cmd = !args.empty() && args.front() == "__RAW_SUBCOMMAND__";
     std::vector<std::string> full_args;
-    if (!args.empty() && args.front() == "__RAW_SUBCOMMAND__") {
+    if (is_raw_cmd) {
         full_args.assign(args.begin() + 1, args.end());
-    } else {
-        full_args.push_back("render");
-        full_args.insert(full_args.end(), args.begin(), args.end());
+        return exec_win_process(exe_path, full_args, env_map, log_path, timeout_sec, cancel_flag);
     }
-    return exec_win_process(exe_path, full_args, env_map, log_path, timeout_sec, cancel_flag);
+
+    full_args.push_back("render");
+    full_args.insert(full_args.end(), args.begin(), args.end());
+
+    KittyStreamParser parser(proto_snap.empty() ? "kitty" : proto_snap);
+    {
+        std::lock_guard<std::mutex> lk(preview_mu_);
+        live_preview_ = LivePreviewSnapshot{};
+        live_preview_.active = true;
+        live_preview_.stage = "starting";
+        live_preview_.proto = proto_snap.empty() ? "kitty" : proto_snap;
+    }
+
+    auto cb = [&](std::string_view chunk) {
+        parser.feed(chunk);
+        LivePreviewSnapshot next = parser.snapshot();
+        next.active = true;
+        std::lock_guard<std::mutex> lk(preview_mu_);
+        live_preview_ = std::move(next);
+    };
+
+    const ProcessRunResult rr = exec_win_process(exe_path, full_args, env_map, log_path, timeout_sec, cancel_flag, cb);
+    {
+        std::lock_guard<std::mutex> lk(preview_mu_);
+        live_preview_.active = false;
+        if (live_preview_.stage.empty() || live_preview_.stage == "starting") {
+            live_preview_.stage = (rr.exit_code == 0) ? "done" : "failed";
+        }
+    }
+    return rr;
 }
 
 bool TelaRuntime::start_serve_worker(

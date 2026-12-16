@@ -15,6 +15,8 @@ import {
   type ImageModelId,
   type ImageResolutionTier,
   type ImageTaskMode,
+  type LivePreviewState,
+  type PreviewConfig,
   type StudioAsset,
   type TelaHardwareStatus
 } from '@shared/studioTypes'
@@ -25,6 +27,10 @@ interface ImageStudioViewProps {
   hasSelectedShot: boolean
   busy: boolean
   hwStatus: TelaHardwareStatus | null
+  previewConfig?: PreviewConfig | null
+  livePreview?: LivePreviewState | null
+  onUpdatePreviewConfig: (patch: { previewMode?: 'off' | 'auto' | 'on'; previewProto?: 'kitty' | 'auto' | 'off'; previewScale?: number }) => Promise<void>
+  onInspectKittyPreview: (asset: StudioAsset) => Promise<void>
   onSelectAsset: (assetId: string) => void
   onImportLocalImage: (kind: 'character' | 'prop' | 'scene') => Promise<StudioAsset | null>
   onGenerateImage: (params: {
@@ -112,6 +118,10 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   hasSelectedShot,
   busy,
   hwStatus,
+  previewConfig,
+  livePreview,
+  onUpdatePreviewConfig,
+  onInspectKittyPreview,
   onSelectAsset,
   onImportLocalImage,
   onGenerateImage,
@@ -982,6 +992,38 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
             />
           </div>
 
+          {/* 5b. Inline Kitty Preview Control */}
+          <div className="kitty-bar" data-testid="kitty-preview-bar">
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                data-testid="toggle-kitty-preview"
+                checked={(previewConfig?.previewMode || 'on') !== 'off'}
+                onChange={(e) =>
+                  void onUpdatePreviewConfig({
+                    previewMode: e.target.checked ? 'on' : 'off',
+                    previewProto: 'kitty'
+                  })
+                }
+              />
+              <span>🐱 Inline Kitty Preview</span>
+            </label>
+            <select
+              className="select"
+              data-testid="select-kitty-scale"
+              style={{ width: 82, padding: '2px 6px' }}
+              value={String(previewConfig?.previewScale ?? 1)}
+              onChange={(e) => void onUpdatePreviewConfig({ previewScale: Number(e.target.value) || 1 })}
+              disabled={(previewConfig?.previewMode || 'on') === 'off'}
+              title="Tela --preview-scale 实时预览缩放"
+            >
+              <option value="0.5">0.5×</option>
+              <option value="1">1.0×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </div>
+
           {/* 6. Reference Assets (Optional up to 4) */}
           {imageAssets.length > 0 && (
             <div className="field">
@@ -1078,6 +1120,9 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                 <button className="btn btn-xs" onClick={() => void onBakeRefMod(previewAsset)} disabled={busy || generating}>
                   🧬 烘焙 RefMod
                 </button>
+                <button className="btn btn-xs" data-testid="btn-kitty-preview" onClick={() => void onInspectKittyPreview(previewAsset)} disabled={busy || generating} title="生成标准 inline Kitty Graphics Protocol (ESC_G...) 终端预览">
+                  🐱 Kitty 预览
+                </button>
                 <button className="btn btn-xs" onClick={() => onOpenFolder(previewAsset.filePath)}>
                   📂 定位文件
                 </button>
@@ -1158,6 +1203,27 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
               className="monitor-media"
               style={zoomActual ? { maxWidth: 'none', maxHeight: 'none' } : undefined}
             />
+          )}
+          {(generating || livePreview?.active) && (
+            <div className="kitty-live-hud" data-testid="image-kitty-live-hud">
+              {livePreview?.frameDataUrl && (
+                <img className="kitty-live-thumb" src={livePreview.frameDataUrl} alt="Kitty Live" />
+              )}
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div>
+                  <b>🐱 Kitty Live Preview</b> · {livePreview?.stage || 'initializing'} ({livePreview?.proto || 'kitty'})
+                  {livePreview?.kittyFrameCount ? ` · #${livePreview.kittyFrameCount} 帧` : ''}
+                </div>
+                {livePreview?.stepText && (
+                  <div style={{ color: '#9aa3b2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {livePreview.stepText}
+                  </div>
+                )}
+                {livePreview?.vramText && (
+                  <div style={{ color: '#9aa3b2' }}>{livePreview.vramText}</div>
+                )}
+              </div>
+            </div>
           )}
         </div>
 

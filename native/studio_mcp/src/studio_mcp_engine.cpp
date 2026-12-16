@@ -2,6 +2,7 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 #include "directstudio/studio_mcp_engine.hpp"
+#include "directstudio/kitty_preview.hpp"
 #include "directstudio/prompt_compiler.hpp"
 
 #include <algorithm>
@@ -203,6 +204,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             else if (j.status == JobStatus::Completed) ++completed;
             else if (j.status == JobStatus::Failed) ++failed;
         }
+        const auto& tcfg = model_.project().tela_config;
         return tool_ok({
             {"workspaceDir", workspace_dir_},
             {"projectFilePath", model_.project_file_path()},
@@ -210,6 +212,12 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             {"canRedo", model_.can_redo()},
             {"undoDepth", model_.undo_depth()},
             {"uiState", ui_state_},
+            {"previewConfig", {
+                {"previewMode", tcfg.preview_mode},
+                {"previewProto", tcfg.preview_proto},
+                {"previewScale", tcfg.preview_scale},
+                {"terminalKittySupported", detect_kitty_terminal_support()}
+            }},
             {"jobSummary", {{"running", running}, {"queued", queued}, {"completed", completed}, {"failed", failed}}},
             {"project", to_json(model_.project())}
         });
@@ -564,7 +572,39 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
                 ui_state_[k] = args.at(k).get<std::string>();
             }
         }
-        return tool_ok({{"ok", true}, {"uiState", ui_state_}});
+        bool tela_cfg_changed = false;
+        auto& tcfg = model_.project_mut_unsafe().tela_config;
+        if (args.contains("previewMode") && args.at("previewMode").is_string()) {
+            const std::string pm = args.at("previewMode").get<std::string>();
+            if (pm == "off" || pm == "auto" || pm == "on") {
+                tcfg.preview_mode = pm;
+                tela_cfg_changed = true;
+            }
+        }
+        if (args.contains("previewProto") && args.at("previewProto").is_string()) {
+            const std::string pp = args.at("previewProto").get<std::string>();
+            if (pp == "kitty" || pp == "auto" || pp == "off") {
+                tcfg.preview_proto = pp;
+                tela_cfg_changed = true;
+            }
+        }
+        if (args.contains("previewScale") && args.at("previewScale").is_number()) {
+            tcfg.preview_scale = std::clamp(args.at("previewScale").get<double>(), 0.5, 4.0);
+            tela_cfg_changed = true;
+        }
+        if (tela_cfg_changed) {
+            runtime_.set_config(tcfg);
+        }
+        return tool_ok({
+            {"ok", true},
+            {"uiState", ui_state_},
+            {"previewConfig", {
+                {"previewMode", tcfg.preview_mode},
+                {"previewProto", tcfg.preview_proto},
+                {"previewScale", tcfg.preview_scale},
+                {"terminalKittySupported", detect_kitty_terminal_support()}
+            }}
+        });
     }
 
     return std::nullopt;

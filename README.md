@@ -45,7 +45,7 @@ DirectStudio automatically discovers standard Comfy-Org / Tela model files and i
 | **Ideogram 4.6 dev** | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) | `ideogram_4.6_(int8_convrot\|bf16).safetensors` | `qwen3vl_8b_(int8_convrot\|bf16).safetensors` | `flux2-vae.safetensors` |
 - ⚡ **Adaptive Tela Orchestration (Preventing `deload` Thrashing)**: Automatically detects GPU capabilities via `tela.exe --doctor` (`high_vram_split_workers` on 48GB+ GPUs to isolate pixel upscalers from resident generators, or adaptive `--vram-budget` streaming on 8–24GB GPUs).
 - 🛡️ **Built-in Prompt & Alignment Guardrails**: Automatically snaps frame counts to the `17k + 5` (`[5, 362]`) grid, aligns dimensions to multiples of 32, strips buggy image presets, and flags negative phrases prohibited under `CFG=1.0` in real time.
-- 🔍 **Draft 544p → Refine 1088p + Side-by-Side Split Wipe**: Iterate fast at 544p, upgrade winning shots via `LatentUp 1088p`, `Native 1088p`, or `SeedVR2 7B`, inspect `3×2` contact sheets, and verify `-xerror` decode & A/V drift (`<= 30 ms`) with bundled LGPL FFmpeg 9.1.
+- 🔍 **Draft 544p → Refine 1088p + Inline Kitty Preview**: Iterate fast at 544p, upgrade winning shots via `LatentUp 1088p`, `Native 1088p`, or `SeedVR2 7B`, stream Tela `--preview on` (`TELA_PREVIEW_PROTO=kitty`) live HUD/frames directly into the darkroom canvas or emit standard `\x1b_G...;\x1b\\` inline Kitty graphics via `directstudio-cli --kitty-preview` & `inspect_asset_frame(kittyPreview=true)`.
 - 🔄 **One-Click Lossless Handoff to DirectCut**: Export `.room` projects verified by `directcut_core_lib` roundtrip checks and push them directly into a running [DirectCut](https://github.com/superfang-119/DirectCut) instance for timeline editing, transitions, captions, and `-14.0 LUFS` mastering.
 
 ---
@@ -135,7 +135,7 @@ pnpm dist:win
 
 | Gate | Command | Scope |
 |---|---|---|
-| C++20 Core & MCP Self-Test | `pnpm selftest` | `21/21` (`.dstudio` UTF-8 roundtrip, multi-model & resolution routing, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
+| C++20 Core & MCP Self-Test | `pnpm selftest` | `24/24` (`.dstudio` UTF-8 roundtrip, multi-model & edit routing, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
 | Frontend Unit Tests | `pnpm test:unit` | `5/5` (frame/32px alignment, resolution×ratio matrix, CFG=1.0 negative detector, media URL & MCP config builder) |
 | Full MCP + Tela E2E | `pnpm test:mcp` | `38/38` tool coverage (`100%`, zero missing) + Stdio parity |
 | CDP Click-Level UI E2E | `pnpm test:ui` | `13/13` real clicks, Image Studio model/resolution/ratio verification, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |

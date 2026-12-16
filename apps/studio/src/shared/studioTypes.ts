@@ -130,6 +130,24 @@ export interface StudioUiState {
   rightTakeId: string
 }
 
+export interface PreviewConfig {
+  previewMode: 'off' | 'auto' | 'on'
+  previewProto: 'kitty' | 'auto' | 'off'
+  previewScale: number
+  terminalKittySupported: boolean
+}
+
+export interface LivePreviewState {
+  active: boolean
+  stage: string
+  stepText: string
+  vramText: string
+  computeText: string
+  proto: string
+  kittyFrameCount: number
+  frameDataUrl: string
+}
+
 export interface StudioStateSnapshot {
   workspaceDir: string
   projectFilePath: string
@@ -137,6 +155,7 @@ export interface StudioStateSnapshot {
   canRedo: boolean
   undoDepth: number
   uiState: StudioUiState
+  previewConfig?: PreviewConfig
   jobSummary: { running: number; queued: number; completed: number; failed: number }
   project: StudioProject
 }

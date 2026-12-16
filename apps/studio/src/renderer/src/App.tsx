@@ -11,6 +11,7 @@ import {
   type ImageAspectRatio,
   type ImageModelId,
   type ImageResolutionTier,
+  type LivePreviewState,
   type McpStatus,
   type QualityTier,
   type RenderJob,
@@ -29,6 +30,7 @@ import { TopBar } from './components/TopBar'
 export const App: React.FC = () => {
   const [state, setState] = useState<StudioStateSnapshot | null>(null)
   const [jobs, setJobs] = useState<RenderJob[]>([])
+  const [livePreview, setLivePreview] = useState<LivePreviewState | null>(null)
   const [hwStatus, setHwStatus] = useState<TelaHardwareStatus | null>(null)
   const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, port: 47921, url: '', toolCount: 38 })
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
@@ -40,6 +42,16 @@ export const App: React.FC = () => {
   const [showTelaModal, setShowTelaModal] = useState(false)
   const [showGenModal, setShowGenModal] = useState(false)
   const [showAboutModal, setShowAboutModal] = useState(false)
+  const [kittyModalData, setKittyModalData] = useState<{
+    title: string
+    width: number
+    height: number
+    kittyBytes: number
+    kittyChunks: number
+    kittySequence: string
+    cliCommand: string
+    terminalKittySupported: boolean
+  } | null>(null)
   const [genKind, setGenKind] = useState<'character' | 'prop' | 'scene'>('character')
   const [genName, setGenName] = useState('Hero_Portrait')
   const [genModel, setGenModel] = useState<ImageModelId>('ideogram_4_6')
@@ -64,11 +76,12 @@ export const App: React.FC = () => {
   const refreshState = useCallback(async () => {
     const [stRes, jqRes, mcpRes] = await Promise.all([
       window.directStudio.callTool<StudioStateSnapshot>('get_studio_state'),
-      window.directStudio.callTool<{ jobs: RenderJob[] }>('get_job_queue'),
+      window.directStudio.callTool<{ jobs: RenderJob[]; livePreview?: LivePreviewState }>('get_job_queue'),
       window.directStudio.getMcpStatus()
     ])
     if (stRes.ok && stRes.data) setState(stRes.data)
     if (jqRes.ok && jqRes.data?.jobs) setJobs(jqRes.data.jobs)
+    if (jqRes.ok && jqRes.data?.livePreview) setLivePreview(jqRes.data.livePreview)
     setMcpStatus(mcpRes)
   }, [])
 
@@ -82,15 +95,18 @@ export const App: React.FC = () => {
     void refreshHardware()
   }, [refreshState, refreshHardware])
 
-  // Poll queue while any render job is running/queued
+  // Poll queue & inline Kitty live preview while any render/generation is running
   useEffect(() => {
-    const hasActive = jobs.some((j) => j.status === 'running' || j.status === 'queued')
+    const hasActive = busy || jobs.some((j) => j.status === 'running' || j.status === 'queued')
     if (!hasActive) return
     const id = setInterval(() => {
-      void refreshState()
-    }, 1200)
+      void window.directStudio.callTool<{ jobs: RenderJob[]; livePreview?: LivePreviewState }>('get_job_queue').then((r) => {
+        if (r.ok && r.data?.jobs) setJobs(r.data.jobs)
+        if (r.ok && r.data?.livePreview) setLivePreview(r.data.livePreview)
+      })
+    }, 450)
     return () => clearInterval(id)
-  }, [jobs, refreshState])
+  }, [busy, jobs])
 
   const runAction = useCallback(async <T = Record<string, unknown>>(
     tool: string,
@@ -117,12 +133,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (mcpModalConfigs || showTelaModal || showGenModal || showAboutModal) {
+        if (mcpModalConfigs || showTelaModal || showGenModal || showAboutModal || kittyModalData) {
           e.preventDefault()
           setMcpModalConfigs(null)
           setShowTelaModal(false)
           setShowGenModal(false)
           setShowAboutModal(false)
+          setKittyModalData(null)
         }
       } else if (e.ctrlKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault()
@@ -137,7 +154,41 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [runAction, mcpModalConfigs, showTelaModal, showGenModal, showAboutModal])
+  }, [runAction, mcpModalConfigs, showTelaModal, showGenModal, showAboutModal, kittyModalData])
+
+  const handleInspectKitty = async (args: { assetId?: string; shotId?: string; title: string }) => {
+    const r = await runAction<{
+      width: number
+      height: number
+      kittyOk?: boolean
+      kittyBytes?: number
+      kittyChunks?: number
+      kittySequence?: string
+      cliCommand?: string
+      terminalKittySupported?: boolean
+      kittyError?: string
+    }>('inspect_asset_frame', {
+      ...(args.assetId ? { assetId: args.assetId } : {}),
+      ...(args.shotId ? { shotId: args.shotId } : {}),
+      kittyPreview: true,
+      kittyCols: 60
+    })
+    if (!r) return
+    if (!r.kittyOk || !r.kittySequence) {
+      notify(r.kittyError || '生成 Kitty Graphics 序列失败', true)
+      return
+    }
+    setKittyModalData({
+      title: args.title,
+      width: r.width,
+      height: r.height,
+      kittyBytes: r.kittyBytes || 0,
+      kittyChunks: r.kittyChunks || 0,
+      kittySequence: r.kittySequence,
+      cliCommand: r.cliCommand || '',
+      terminalKittySupported: Boolean(r.terminalKittySupported)
+    })
+  }
 
   const project = state?.project
   const shots = project?.shots || []
@@ -250,6 +301,14 @@ export const App: React.FC = () => {
           hasSelectedShot={Boolean(selectedShot)}
           busy={busy}
           hwStatus={hwStatus}
+          previewConfig={state?.previewConfig || null}
+          livePreview={livePreview}
+          onUpdatePreviewConfig={async (patch) => {
+            await runAction('set_studio_ui', patch, undefined, false)
+          }}
+          onInspectKittyPreview={async (a) => {
+            await handleInspectKitty({ assetId: a.id, title: a.name })
+          }}
           onSelectAsset={(id) => void runAction('set_studio_ui', { selectedAssetId: id }, undefined, false)}
           onGenerateImage={async (params) => {
             const res = await runAction<{ assetId: string; wallSec?: number; peakVram?: string; model?: string; task?: string }>(
@@ -335,6 +394,7 @@ export const App: React.FC = () => {
               busy={busy}
               leftTakeId={uiState?.leftTakeId || ''}
               rightTakeId={uiState?.rightTakeId || ''}
+              livePreview={livePreview}
               onSelectTake={(tid) => selectedShot && void runAction('manage_takes', { shotId: selectedShot.id, action: 'set_active', takeId: tid }, undefined, false)}
               onSetCompareTakes={(l, r) => void runAction('set_studio_ui', { leftTakeId: l, rightTakeId: r }, undefined, false)}
               onUpscaleTake={(engine) => selectedShot && void runAction('upscale_media', { shotId: selectedShot.id, engine, async: true }, `已入队 ${engine} 隔离超分`, false)}
@@ -348,6 +408,7 @@ export const App: React.FC = () => {
                 const r = await runAction<{ pass: boolean; width: number; height: number; avDriftMs: number; decodeXerrorOk: boolean }>('verify_media_qa', { shotId: selectedShot.id })
                 if (r) notify(`QA ${r.pass ? 'PASS' : 'FAIL'} · ${r.width}×${r.height} · Drift=${r.avDriftMs}ms · XError=${r.decodeXerrorOk}`, !r.pass)
               }}
+              onInspectKitty={() => selectedShot && void handleInspectKitty({ shotId: selectedShot.id, title: `${selectedShot.code} · ${selectedShot.title}` })}
               onOpenFolder={(p) => void window.directStudio.openPath(p)}
             />
 
@@ -441,6 +502,19 @@ export const App: React.FC = () => {
                 <div><b>Tela：</b>v{hwStatus?.telaVersion} ({hwStatus?.telaExe})</div>
                 <div><b>调度模式：</b><span style={{ color: 'var(--green)', fontWeight: 700 }}>{hwStatus?.executionPlan?.mode}</span></div>
                 <div style={{ color: 'var(--text-1)', fontSize: 11 }}>{hwStatus?.executionPlan?.rationale}</div>
+              </div>
+              <div className="kitty-bar" style={{ marginBottom: 12 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={(state?.previewConfig?.previewMode || 'on') !== 'off'}
+                    onChange={(e) => void runAction('set_studio_ui', { previewMode: e.target.checked ? 'on' : 'off', previewProto: 'kitty' }, undefined, false)}
+                  />
+                  <span>启用 Inline Kitty Preview (<code>--preview on</code> + <code>TELA_PREVIEW_PROTO=kitty</code>)</span>
+                </label>
+                <span style={{ color: 'var(--text-1)' }}>
+                  Scale: {state?.previewConfig?.previewScale ?? 1}×
+                </span>
               </div>
               <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
                 <button className="btn btn-accent" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'start', workerId: 'ideo_serve', preset: 'ideogram', port: 18781 }, 'Ideogram 常驻池已就绪').then(refreshHardware)}>
@@ -592,6 +666,50 @@ export const App: React.FC = () => {
               <div style={{ marginTop: 10, color: 'var(--text-1)', fontSize: 12 }}>
                 <b>第三方合规声明：</b>核心动态链接 FFmpeg 9.1（GNU LGPL v3.0，未启用 GPL/nonfree 组件）；外部本地推理进程（Tela）与用户自备 AI 模型权重各自独立受其上游协议约束。
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {kittyModalData && (
+        <div className="modal-backdrop" onClick={() => setKittyModalData(null)}>
+          <div className="modal-card" data-testid="modal-kitty-preview" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">🐱 Inline Kitty Graphics Protocol · {kittyModalData.title}</span>
+              <button className="btn btn-xs" onClick={() => setKittyModalData(null)}>关闭</button>
+            </div>
+            <div className="modal-body" style={{ lineHeight: 1.7 }}>
+              <div style={{ marginBottom: 8 }}>
+                <b>分辨率：</b>{kittyModalData.width}×{kittyModalData.height} · <b>PNG 大小：</b>{(kittyModalData.kittyBytes / 1024).toFixed(1)} KiB · <b>4KB 分块数：</b>{kittyModalData.kittyChunks} chunks
+              </div>
+              <div style={{ marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <b>CLI 终端内联渲染命令（Kitty / WezTerm / Ghostty）：</b>
+                <button
+                  className="btn btn-xs btn-accent"
+                  onClick={() => {
+                    void window.directStudio.copyText(kittyModalData.cliCommand)
+                    notify('已复制 CLI Kitty 预览命令')
+                  }}
+                >
+                  复制 CLI 命令
+                </button>
+              </div>
+              <pre className="code-block" style={{ marginBottom: 10 }}>{kittyModalData.cliCommand}</pre>
+              <div style={{ marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <b>标准 Kitty APC 转义报文预览（<code>\x1b_G...;\x1b\\</code>）：</b>
+                <button
+                  className="btn btn-xs"
+                  onClick={() => {
+                    void window.directStudio.copyText(kittyModalData.kittySequence)
+                    notify('已复制完整 Kitty Graphics 转义序列')
+                  }}
+                >
+                  复制转义报文
+                </button>
+              </div>
+              <pre className="code-block" style={{ maxHeight: 140, overflowY: 'auto' }}>
+                {kittyModalData.kittySequence.replace(/\x1b/g, '\\x1b').slice(0, 320)}...
+              </pre>
             </div>
           </div>
         </div>

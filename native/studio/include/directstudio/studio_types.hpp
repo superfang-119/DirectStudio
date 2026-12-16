@@ -151,6 +151,9 @@ struct TelaConfig {
     std::string vram_budget = "auto";
     bool preload_codecs = true;
     int default_serve_port = 18781;
+    std::string preview_mode = "on";     // off | auto | on
+    std::string preview_proto = "kitty"; // kitty | auto | off
+    double preview_scale = 1.0;          // 0.5 .. 4.0
 
     bool operator==(const TelaConfig&) const = default;
 };

@@ -17,6 +17,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "directstudio/kitty_preview.hpp"
 #include "directstudio/studio_types.hpp"
 
 namespace directstudio {
@@ -183,6 +184,9 @@ public:
     void stop_all_workers();
     std::vector<ServeWorkerStatus> list_workers() const;
 
+    /// Returns latest parsed inline Kitty/HUD preview telemetry from active/last render.
+    LivePreviewSnapshot live_preview() const;
+
 private:
     struct WorkerEntry;
 
@@ -191,6 +195,8 @@ private:
     TelaConfig config_;
     mutable std::mutex mu_;
     std::map<std::string, std::unique_ptr<WorkerEntry>> workers_;
+    mutable std::mutex preview_mu_;
+    mutable LivePreviewSnapshot live_preview_;
 };
 
 class RenderJobQueue {

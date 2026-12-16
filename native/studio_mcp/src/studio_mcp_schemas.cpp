@@ -174,13 +174,17 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "inspect_asset_frame",
-        "Extract a crisp inspection PNG frame from a video/image asset or shot take via FFmpeg.",
+        "Extract a crisp inspection PNG frame from a video/image asset or shot take via FFmpeg, with optional inline Kitty Graphics Protocol output.",
         {
             {"path", prop_str("Direct file path (optional if assetId or shotId supplied)")},
             {"assetId", prop_str("Asset ID to inspect")},
             {"shotId", prop_str("Shot ID to inspect active take")},
             {"timeSec", prop_num("Timestamp in seconds (defaults to midpoint or 0)")},
-            {"outPath", prop_str("Optional output PNG path")}
+            {"outPath", prop_str("Optional output PNG path")},
+            {"kittyPreview", prop_bool("Encode frame as inline Kitty Graphics Protocol sequence (ESC_G...)")},
+            {"kittyCols", prop_int("Optional terminal column width for Kitty sequence")},
+            {"kittyRows", prop_int("Optional terminal row height for Kitty sequence")},
+            {"kittyScale", prop_num("Optional scale factor (0.5..4.0) for Kitty sequence")}
         }));
 
     // === 3. Storyboard & Multi-Take Orchestration (8) ===
@@ -418,13 +422,16 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "set_studio_ui",
-        "Get or patch DirectStudio workspace UI state (viewMode, selectedShotId, selectedAssetId, compareTakeIds).",
+        "Get or patch DirectStudio workspace UI state (viewMode, selectedShotId, selectedAssetId, compareTakeIds) and Tela inline Kitty preview config.",
         {
             {"viewMode", {{"type", "string"}, {"enum", {"storyboard", "timeline"}}, {"description", "Workspace bottom view"}}},
             {"selectedShotId", prop_str("Selected shot ID")},
             {"selectedAssetId", prop_str("Selected asset ID")},
             {"leftTakeId", prop_str("Left compare slider take ID")},
-            {"rightTakeId", prop_str("Right compare slider take ID")}
+            {"rightTakeId", prop_str("Right compare slider take ID")},
+            {"previewMode", {{"type", "string"}, {"enum", {"off", "auto", "on"}}, {"description", "Tela --preview mode"}}},
+            {"previewProto", {{"type", "string"}, {"enum", {"kitty", "auto", "off"}}, {"description", "Tela TELA_PREVIEW_PROTO protocol"}}},
+            {"previewScale", prop_num("Tela --preview-scale factor (0.5..4.0)")}
         }));
 
     return list;

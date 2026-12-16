@@ -1016,3 +1016,42 @@ textarea {
   cursor: crosshair;
   border-radius: 6px;
 }
+
+.kitty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  font-size: 11px;
+}
+
+.kitty-live-hud {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 74, 28, 0.45);
+  background: rgba(11, 12, 14, 0.86);
+  backdrop-filter: blur(8px);
+  color: #f3f5f8;
+  font-size: 11px;
+}
+.kitty-live-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #000;
+}

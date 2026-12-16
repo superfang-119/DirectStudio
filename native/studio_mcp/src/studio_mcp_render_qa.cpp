@@ -11,6 +11,7 @@
 
 #include "directcut/room_io.hpp"
 #include "directstudio/directcut_bridge.hpp"
+#include "directstudio/kitty_preview.hpp"
 #include "directstudio/prompt_compiler.hpp"
 
 namespace fs = std::filesystem;
@@ -624,14 +625,30 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             return tool_error("FFmpeg inspect_asset_frame failed: " + fr.output);
         }
         const MediaProbeInfo out_pb = probe_media_file(out_path, false);
-        return tool_ok({
+        nlohmann::json res = {
             {"ok", true},
             {"inputPath", in_path},
             {"outputPath", out_path},
             {"timeSec", t_sec},
             {"width", out_pb.width},
             {"height", out_pb.height}
-        });
+        };
+        if (args.value("kittyPreview", false)) {
+            KittyPreviewOptions kopts;
+            kopts.cols = std::clamp(args.value("kittyCols", 0), 0, 240);
+            kopts.rows = std::clamp(args.value("kittyRows", 0), 0, 120);
+            kopts.scale = std::clamp(args.value("kittyScale", 1.0), 0.25, 4.0);
+            kopts.max_width = 960;
+            const auto kres = encode_file_to_kitty_graphics(out_path, kopts);
+            res["kittyOk"] = kres.ok;
+            res["kittyBytes"] = kres.raw_png_bytes;
+            res["kittyChunks"] = kres.chunk_count;
+            res["kittySequence"] = kres.sequence;
+            res["terminalKittySupported"] = detect_kitty_terminal_support();
+            res["cliCommand"] = "directstudio-cli --kitty-preview \"" + in_path + "\" --cols " + std::to_string(kopts.cols > 0 ? kopts.cols : 60);
+            if (!kres.ok) res["kittyError"] = kres.error;
+        }
+        return tool_ok(std::move(res));
     }
 
     // 3. Render, Refine, Upscale & Job Queue (8 of 8 in module 4)
@@ -811,16 +828,27 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
     }
 
     if (name == "get_job_queue") {
+        const auto lp = runtime_.live_preview();
+        nlohmann::json lp_json = {
+            {"active", lp.active},
+            {"stage", lp.stage},
+            {"stepText", lp.step_text},
+            {"vramText", lp.vram_text},
+            {"computeText", lp.compute_text},
+            {"proto", lp.proto},
+            {"kittyFrameCount", lp.kitty_frame_count},
+            {"frameDataUrl", lp.frame_data_url}
+        };
         const std::string jid = args.value("jobId", "");
         if (!jid.empty()) {
             const auto rec = job_queue_.get_job(jid);
             if (!rec.has_value()) return tool_error("Job not found: " + jid);
-            return tool_ok({{"ok", true}, {"job", job_to_json(*rec)}});
+            return tool_ok({{"ok", true}, {"job", job_to_json(*rec)}, {"livePreview", lp_json}});
         }
         const auto jobs = job_queue_.list_jobs();
         nlohmann::json arr = nlohmann::json::array();
         for (const auto& j : jobs) arr.push_back(job_to_json(j));
-        return tool_ok({{"ok", true}, {"jobs", arr}, {"count", arr.size()}});
+        return tool_ok({{"ok", true}, {"jobs", arr}, {"count", arr.size()}, {"livePreview", lp_json}});
     }
 
     if (name == "cancel_job") {

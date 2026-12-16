@@ -963,6 +963,23 @@ async function runSuite(cdp, workspaceDir) {
   await captureWindowPng('06_image_edit_dark.png')
   await clickSelector('[data-testid="image-task-t2i"]')
 
+  // Test Inline Kitty Preview controls & terminal protocol modal
+  const kittyControlsOk = await waitFor(() =>
+    evalJson(`Boolean(document.querySelector('[data-testid="toggle-kitty-preview"]') && document.querySelector('[data-testid="select-kitty-scale"]'))`)
+  , 'kitty preview controls mounted')
+  await clickSelector('[data-testid="btn-kitty-preview"]')
+  const kittyModalOk = await waitFor(() =>
+    evalJson(`(() => {
+      const m = document.querySelector('[data-testid="modal-kitty-preview"]');
+      if (!m) return null;
+      const t = m.textContent || '';
+      return t.includes('a=T,f=100') && t.includes('--kitty-preview') ? true : null;
+    })()`)
+  , 'modal-kitty-preview open')
+  await captureWindowPng('07_kitty_preview_modal.png')
+  await pressKey({ key: 'Escape', code: 'Escape', keyCode: 27 })
+  await waitFor(() => evalJson(`!document.querySelector('[data-testid="modal-kitty-preview"]')`), 'modal-kitty-preview esc closed')
+
   await clickSelector('[data-testid="mode-video"]')
   const videoRestored = await waitFor(() =>
     evalJson(`Boolean(document.querySelector('[data-testid="region-monitor"]') && document.querySelector('[data-testid="region-storyboard"]'))`)
@@ -970,8 +987,8 @@ async function runSuite(cdp, workspaceDir) {
 
   assertCheck(
     'STUDIO_UI.12_image_studio_models_resolution_and_aspect_ratio',
-    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && editPanelOk && inpaintCanvasOk && videoRestored),
-    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h} edit&inpaint=OK`
+    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && editPanelOk && inpaintCanvasOk && kittyControlsOk && kittyModalOk && videoRestored),
+    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h} edit&inpaint=OK kitty=OK`
   )
 
   // 13. Zero Console Errors & Zero Uncaught Exceptions

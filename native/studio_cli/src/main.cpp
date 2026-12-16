@@ -26,6 +26,7 @@
 
 #include "directcut/room_io.hpp"
 #include "directstudio/directcut_bridge.hpp"
+#include "directstudio/kitty_preview.hpp"
 #include "directstudio/prompt_compiler.hpp"
 #include "directstudio/studio_mcp_engine.hpp"
 #include "directstudio/studio_model.hpp"
@@ -273,6 +274,34 @@ int run_selftest_cmd() {
                  contains_arg(inpaint_h3_args, "mask.png:feather=8") &&
                  contains_arg(inpaint_h3_args, "--denoise"));
 
+        std::vector<uint8_t> dummy_png = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        for (int i = 0; i < 4200; ++i) dummy_png.push_back(static_cast<uint8_t>((i * 37) & 0xFF));
+        const auto kenc = encode_png_to_kitty_graphics(dummy_png, {.cols = 60, .rows = 24});
+        KittyStreamParser kparser("kitty");
+        const size_t half = kenc.sequence.size() / 2;
+        kparser.feed(std::string_view(kenc.sequence).substr(0, half));
+        kparser.feed(std::string_view(kenc.sequence).substr(half));
+        const auto ksnap = kparser.snapshot();
+        const std::string decoded_prefix = "data:image/png;base64,";
+        std::vector<uint8_t> kdecoded;
+        if (ksnap.frame_data_url.rfind(decoded_prefix, 0) == 0) {
+            kdecoded = base64_decode(std::string_view(ksnap.frame_data_url).substr(decoded_prefix.size()));
+        }
+        TelaConfig kcfg;
+        kcfg.preview_mode = "on";
+        kcfg.preview_scale = 1.5;
+        const auto kargs = build_tela_render_args(ideo_shot, QualityTier::Draft, kcfg, "k.png", {});
+        tr.check("kitty.encode_decode_roundtrip_and_cli_flags",
+                 kenc.ok && kenc.chunk_count >= 2 &&
+                 kenc.sequence.find("\x1b_Ga=T,f=100,q=2,c=60,r=24,m=1;") != std::string::npos &&
+                 kenc.sequence.find("\x1b_Gm=0;") != std::string::npos &&
+                 ksnap.kitty_frame_count == 1 &&
+                 kdecoded == dummy_png &&
+                 contains_arg(kargs, "--preview") &&
+                 contains_arg(kargs, "on") &&
+                 contains_arg(kargs, "--preview-scale") &&
+                 contains_arg(kargs, "1.50"));
+
         StudioShot vid_shot;
         vid_shot.mode = ShotMode::FL2VA;
         vid_shot.frames = 49;
@@ -447,6 +476,33 @@ int run_serve_cmd(const std::vector<std::string>& args) {
     return 0;
 }
 
+int run_kitty_preview_cmd(const std::vector<std::string>& args) {
+    std::string target;
+    directstudio::KittyPreviewOptions opts;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--kitty-preview" && i + 1 < args.size()) {
+            target = args[++i];
+        } else if (args[i] == "--cols" && i + 1 < args.size()) {
+            try { opts.cols = std::max(0, std::stoi(args[++i])); } catch (...) {}
+        } else if (args[i] == "--rows" && i + 1 < args.size()) {
+            try { opts.rows = std::max(0, std::stoi(args[++i])); } catch (...) {}
+        } else if (args[i] == "--scale" && i + 1 < args.size()) {
+            try { opts.scale = std::clamp(std::stod(args[++i]), 0.25, 4.0); } catch (...) {}
+        }
+    }
+    if (target.empty()) {
+        std::cerr << "Usage: directstudio-cli --kitty-preview <image_or_video_path> [--cols N] [--rows N] [--scale F]\n";
+        return 1;
+    }
+    const auto res = directstudio::encode_file_to_kitty_graphics(target, opts);
+    if (!res.ok) {
+        std::cerr << "Kitty preview failed: " << res.error << "\n";
+        return 1;
+    }
+    std::cout << res.sequence << "\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -485,6 +541,9 @@ int main(int argc, char** argv) {
         if (std::find(args.begin(), args.end(), "--doctor") != args.end()) {
             return run_doctor_cmd();
         }
+        if (std::find(args.begin(), args.end(), "--kitty-preview") != args.end()) {
+            return run_kitty_preview_cmd(args);
+        }
         if (std::find(args.begin(), args.end(), "--serve") != args.end()) {
             return run_serve_cmd(args);
         }
@@ -498,7 +557,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "DirectStudio CLI v1.0.0 — Copyright (c) 2026 方知微 (Fang Zhiwei) (@superfang119)\n"
                   << "License: GPL-3.0-or-later OR Commercial (see LICENSE & COMMERCIAL_LICENSE.md)\n"
-                  << "Usage: directstudio-cli [--version | --selftest | --doctor | --serve [--port N] [--workspace DIR] | --mcp [--workspace DIR]]\n";
+                  << "Usage: directstudio-cli [--version | --selftest | --doctor | --kitty-preview <path> [--cols N] [--rows N] [--scale F] | --serve [--port N] [--workspace DIR] | --mcp [--workspace DIR]]\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "Fatal exception: " << e.what() << "\n";

@@ -476,7 +476,10 @@ nlohmann::json to_json(const TelaConfig& c) {
         {"seedvr2Vae", c.seedvr2_vae},
         {"vramBudget", c.vram_budget},
         {"preloadCodecs", c.preload_codecs},
-        {"defaultServePort", c.default_serve_port}
+        {"defaultServePort", c.default_serve_port},
+        {"previewMode", c.preview_mode},
+        {"previewProto", c.preview_proto},
+        {"previewScale", c.preview_scale}
     };
 }
 
@@ -505,6 +508,9 @@ TelaConfig tela_config_from_json(const nlohmann::json& j) {
     read_opt(j, "vramBudget", c.vram_budget);
     read_opt(j, "preloadCodecs", c.preload_codecs);
     read_opt(j, "defaultServePort", c.default_serve_port);
+    read_opt(j, "previewMode", c.preview_mode);
+    read_opt(j, "previewProto", c.preview_proto);
+    read_opt(j, "previewScale", c.preview_scale);
     return c;
 }
 

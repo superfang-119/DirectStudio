@@ -2,18 +2,20 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 import React, { useState } from 'react'
-import { buildMediaUrl, isVideoPath, type ShotTake, type StudioShot } from '@shared/studioTypes'
+import { buildMediaUrl, isVideoPath, type LivePreviewState, type ShotTake, type StudioShot } from '@shared/studioTypes'
 
 interface MonitorStageProps {
   shot: StudioShot | null
   busy: boolean
   leftTakeId: string
   rightTakeId: string
+  livePreview?: LivePreviewState | null
   onSelectTake: (takeId: string) => void
   onSetCompareTakes: (leftId: string, rightId: string) => void
   onUpscaleTake: (engine: 'relayvsr_x2' | 'seedvr2_7b') => void
   onContactSheet: () => void
   onVerifyQa: () => void
+  onInspectKitty?: () => void
   onOpenFolder: (filePath: string) => void
 }
 
@@ -22,11 +24,13 @@ export const MonitorStage: React.FC<MonitorStageProps> = ({
   busy,
   leftTakeId,
   rightTakeId,
+  livePreview,
   onSelectTake,
   onSetCompareTakes,
   onUpscaleTake,
   onContactSheet,
   onVerifyQa,
+  onInspectKitty,
   onOpenFolder
 }) => {
   const [compareMode, setCompareMode] = useState(false)
@@ -84,6 +88,9 @@ export const MonitorStage: React.FC<MonitorStageProps> = ({
               <button className="btn btn-xs" onClick={() => onUpscaleTake('relayvsr_x2')} disabled={busy}>RelayVSR 2×超分</button>
               <button className="btn btn-xs" onClick={() => onUpscaleTake('seedvr2_7b')} disabled={busy}>SeedVR2 7B精修</button>
               <button className="btn btn-xs" data-testid="btn-verify-qa" onClick={onVerifyQa} disabled={busy}>QA 体检</button>
+              {onInspectKitty && (
+                <button className="btn btn-xs" onClick={onInspectKitty} disabled={busy} title="生成 inline Kitty Graphics Protocol 终端预览">🐱 Kitty 预览</button>
+              )}
               <button className="btn btn-xs" onClick={() => onOpenFolder(activeTake.outputPath)}>定位文件</button>
             </>
           )}
@@ -127,6 +134,18 @@ export const MonitorStage: React.FC<MonitorStageProps> = ({
           </div>
         ) : (
           renderMedia(activeTake.outputPath)
+        )}
+        {livePreview?.active && (
+          <div className="kitty-live-hud" data-testid="monitor-kitty-live-hud">
+            {livePreview.frameDataUrl && (
+              <img className="kitty-live-thumb" src={livePreview.frameDataUrl} alt="Kitty Live" />
+            )}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div><b>🐱 Kitty Live Preview</b> · {livePreview.stage || 'running'} ({livePreview.proto})</div>
+              {livePreview.stepText && <div style={{ color: '#9aa3b2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{livePreview.stepText}</div>}
+              {livePreview.vramText && <div style={{ color: '#9aa3b2' }}>{livePreview.vramText}</div>}
+            </div>
+          </div>
         )}
       </div>
 
