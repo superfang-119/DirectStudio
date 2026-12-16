@@ -2,7 +2,7 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, shell } from 'electron'
-import { existsSync, mkdirSync, statSync } from 'fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { buildAgentMcpConfigs } from '../shared/studioTypes'
@@ -94,11 +94,26 @@ function registerIpc(): void {
 
   ipcMain.handle('studio:openPath', async (_evt, targetPath: string) => {
     if (!targetPath) return false
+    if (/^https?:\/\//i.test(targetPath)) {
+      await shell.openExternal(targetPath)
+      return true
+    }
     if (existsSync(targetPath)) {
       shell.showItemInFolder(targetPath)
       return true
     }
     return false
+  })
+
+  ipcMain.handle('studio:saveTempMask', (_evt, dataUrl: string) => {
+    if (!dataUrl || typeof dataUrl !== 'string') return null
+    const m = dataUrl.match(/^data:image\/\w+;base64,(.+)$/)
+    const b64 = m ? m[1] : dataUrl
+    const maskDir = join(getWorkspaceDefault(), 'masks')
+    mkdirSync(maskDir, { recursive: true })
+    const outPath = join(maskDir, `mask_${Date.now()}.png`)
+    writeFileSync(outPath, Buffer.from(b64, 'base64'))
+    return outPath
   })
 
   ipcMain.handle('studio:copyText', (_evt, text: string) => {

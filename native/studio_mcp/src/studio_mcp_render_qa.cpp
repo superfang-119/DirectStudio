@@ -375,6 +375,46 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
 
         const std::string res_tier = args.value("resolution", "");
         const std::string aspect_ratio = args.value("aspectRatio", "");
+        const std::string source_asset_id = args.value("sourceAssetId", "");
+        std::string source_path = args.value("sourceImagePath", "");
+        const std::string mask_path = args.value("maskImagePath", "");
+        std::string task = args.value("task", "");
+        if (task.empty()) {
+            if (!mask_path.empty()) task = "inpaint";
+            else if (!source_path.empty() || !source_asset_id.empty()) task = "edit";
+            else task = "t2i";
+        }
+
+        TelaConfig cfg;
+        std::vector<StudioAsset> assets;
+        std::string out_path;
+        std::string log_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            cfg = model_.project().tela_config;
+            assets = model_.project().assets;
+            if (source_path.empty() && !source_asset_id.empty()) {
+                if (const auto* sa = model_.project().find_asset(source_asset_id)) {
+                    source_path = sa->file_path;
+                }
+            }
+            if (!args.value("useSkinLora", true)) {
+                cfg.ideogram_skin_lora.clear();
+            }
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("asset_" + kind_s) + ".png", "assets") : resolve_work_path(req_out, "assets");
+            log_path = out_path + ".log";
+        }
+
+        if (task != "t2i") {
+            if (source_path.empty() || !fs::exists(directcut::utf8_to_path(source_path))) {
+                return tool_error("generate_asset_image task='" + task + "' requires an existing sourceImagePath or valid sourceAssetId");
+            }
+            if (!mask_path.empty() && !fs::exists(directcut::utf8_to_path(mask_path))) {
+                return tool_error("generate_asset_image maskImagePath not found: " + mask_path);
+            }
+        }
+
         int target_w = 1024;
         int target_h = 1024;
         if (args.contains("width") && args.at("width").is_number_integer()) {
@@ -383,16 +423,29 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         if (args.contains("height") && args.at("height").is_number_integer()) {
             target_h = align_dim_32(args.at("height").get<int>());
         }
-        if (!args.contains("width") && !args.contains("height") && (!res_tier.empty() || !aspect_ratio.empty())) {
-            const auto dims = resolve_image_preset_dims(res_tier.empty() ? "1k" : res_tier, aspect_ratio.empty() ? "1:1" : aspect_ratio);
-            target_w = dims.first;
-            target_h = dims.second;
+        if (!args.contains("width") && !args.contains("height")) {
+            if (!res_tier.empty() || !aspect_ratio.empty()) {
+                const auto dims = resolve_image_preset_dims(res_tier.empty() ? "1k" : res_tier, aspect_ratio.empty() ? "1:1" : aspect_ratio);
+                target_w = dims.first;
+                target_h = dims.second;
+            } else if (task != "t2i" && !source_path.empty()) {
+                const MediaProbeInfo spb = probe_media_file(source_path, false);
+                if (spb.ok && spb.width > 0 && spb.height > 0) {
+                    target_w = align_dim_32(spb.width);
+                    target_h = align_dim_32(spb.height);
+                }
+            }
         }
 
         StudioShot pseudo;
         pseudo.mode = ShotMode::Image;
         pseudo.image_model = model_id;
         pseudo.custom_checkpoint = custom_ckpt;
+        pseudo.image_task = task;
+        pseudo.source_image_path = source_path;
+        pseudo.mask_image_path = mask_path;
+        pseudo.denoise = args.value("denoise", 0.75);
+        pseudo.snapback = args.value("snapback", true);
         pseudo.lora_path = args.value("loraPath", "");
         pseudo.lora_strength = args.value("loraStrength", 0.75);
         pseudo.sampler = args.value("sampler", "");
@@ -414,28 +467,12 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         if (!args.value("useSkinLora", true)) {
             pseudo.dials.push_back("no_skin_lora");
         }
-
-        TelaConfig cfg;
-        std::vector<StudioAsset> assets;
-        std::string out_path;
-        std::string log_path;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            cfg = model_.project().tela_config;
-            assets = model_.project().assets;
-            if (!args.value("useSkinLora", true)) {
-                cfg.ideogram_skin_lora.clear();
-            }
-            if (args.contains("refAssetIds") && args.at("refAssetIds").is_array()) {
-                for (const auto& rid : args.at("refAssetIds")) {
-                    if (rid.is_string()) {
-                        pseudo.refs.push_back(ShotRefBinding{.asset_id = rid.get<std::string>(), .role = "ref", .size_mode = "match"});
-                    }
+        if (args.contains("refAssetIds") && args.at("refAssetIds").is_array()) {
+            for (const auto& rid : args.at("refAssetIds")) {
+                if (rid.is_string()) {
+                    pseudo.refs.push_back(ShotRefBinding{.asset_id = rid.get<std::string>(), .role = "ref", .size_mode = "match"});
                 }
             }
-            const std::string req_out = args.value("outPath", "");
-            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("asset_" + kind_s) + ".png", "assets") : resolve_work_path(req_out, "assets");
-            log_path = out_path + ".log";
         }
 
         const auto render_args = build_tela_render_args(pseudo, tier, cfg, out_path, assets);
@@ -452,20 +489,22 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         asset.prompt = prompt;
         asset.width = pb.ok ? pb.width : pseudo.width;
         asset.height = pb.ok ? pb.height : pseudo.height;
-        asset.tags = {"ai_generated", "model:" + model_id};
+        asset.tags = {"ai_generated", "model:" + model_id, "task:" + task};
         if (!aspect_ratio.empty()) asset.tags.push_back("ratio:" + aspect_ratio);
         if (!res_tier.empty()) asset.tags.push_back("res:" + res_tier);
+        if (!source_asset_id.empty()) asset.tags.push_back("source:" + source_asset_id);
 
         std::string asset_id;
         {
             std::lock_guard<std::mutex> lk(mu_);
             asset_id = model_.add_asset(asset);
         }
-        return tool_ok({
+        nlohmann::json res = {
             {"ok", true},
             {"assetId", asset_id},
             {"outputPath", out_path},
             {"model", model_id},
+            {"task", task},
             {"steps", pseudo.steps},
             {"seed", pseudo.seed},
             {"width", asset.width},
@@ -473,7 +512,9 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             {"wallSec", rr.wall_sec},
             {"peakVram", rr.perf.peak_vram},
             {"perf", {{"dit", rr.perf.dit_s}, {"vae", rr.perf.vae_s}, {"peakVram", rr.perf.peak_vram}}}
-        });
+        };
+        if (!source_path.empty()) res["sourcePath"] = source_path;
+        return tool_ok(std::move(res));
     }
 
     if (name == "bake_refmod") {

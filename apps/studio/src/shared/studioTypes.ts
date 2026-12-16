@@ -6,6 +6,7 @@ export type ShotMode = 'image' | 't2va' | 'i2va' | 'fl2va' | 'ref2va' | 'upscale
 export type QualityTier = 'draft' | 'balanced_latent_up' | 'native_1080p' | 'refine_7b'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type WorkspaceMode = 'video' | 'image'
+export type ImageTaskMode = 't2i' | 'edit' | 'inpaint'
 export type ImageModelId =
   | 'ideogram_4_6'
   | 'h3_image'

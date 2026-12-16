@@ -110,6 +110,12 @@ struct StudioShot {
     std::string sampler;
     double cfg_scale = 0.0;
     std::string upscale_after = "none"; // none | relayvsr_x2 | seedvr2_7b
+    // Image generation & editing mode fields (t2i | edit | inpaint)
+    std::string image_task = "t2i";
+    std::string source_image_path;
+    std::string mask_image_path;
+    double denoise = 0.75;
+    bool snapback = true;
     nlohmann::json extra_fields = nlohmann::json::object();
 
     const ShotTake* find_take(const std::string& take_id) const;

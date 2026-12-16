@@ -252,12 +252,26 @@ export const App: React.FC = () => {
           hwStatus={hwStatus}
           onSelectAsset={(id) => void runAction('set_studio_ui', { selectedAssetId: id }, undefined, false)}
           onGenerateImage={async (params) => {
-            const res = await runAction<{ assetId: string; wallSec?: number; peakVram?: string; model?: string }>(
+            const res = await runAction<{ assetId: string; wallSec?: number; peakVram?: string; model?: string; task?: string }>(
               'generate_asset_image',
               params,
-              `AI 生图完成: ${params.name} (${params.model})`
+              params.task && params.task !== 't2i'
+                ? `图片编辑完成: ${params.name} (${params.model})`
+                : `AI 生图完成: ${params.name} (${params.model})`
             )
             return res
+          }}
+          onImportLocalImage={async (imgKind) => {
+            const p = await window.directStudio.pickFile({
+              title: '选择要编辑的本地图片',
+              filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+            })
+            if (!p) return null
+            const res = await runAction<{ assetId: string }>('import_asset', { path: p, kind: imgKind }, '已导入待编辑原图')
+            if (!res?.assetId) return null
+            const st = await window.directStudio.callTool<StudioStateSnapshot>('get_studio_state')
+            const found = st.ok ? st.data?.project.assets.find((x) => x.id === res.assetId) || null : null
+            return found
           }}
           onUpscaleAsset={async (asset, engine) => {
             const r = await runAction<{ outputPath: string }>(

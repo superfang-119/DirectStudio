@@ -234,6 +234,45 @@ int run_selftest_cmd() {
                  ideo_bundle.available() && h3_bundle.available() &&
                  ideo_bundle.missing_files.empty() && h3_bundle.missing_files.empty());
 
+        StudioShot edit_ideo;
+        edit_ideo.mode = ShotMode::Image;
+        edit_ideo.image_model = "ideogram_4_6";
+        edit_ideo.image_task = "edit";
+        edit_ideo.source_image_path = "src_portrait.png";
+        edit_ideo.snapback = true;
+        edit_ideo.prompt = "Add sunglasses";
+        const auto edit_ideo_args = build_tela_render_args(edit_ideo, QualityTier::Draft, cfg, "e1.png", {});
+
+        StudioShot inpaint_ideo = edit_ideo;
+        inpaint_ideo.image_task = "inpaint";
+        const auto inpaint_ideo_args = build_tela_render_args(inpaint_ideo, QualityTier::Draft, cfg, "e2.png", {});
+
+        StudioShot edit_h3;
+        edit_h3.mode = ShotMode::Image;
+        edit_h3.image_model = "h3_image";
+        edit_h3.image_task = "edit";
+        edit_h3.source_image_path = "src_portrait.png";
+        edit_h3.prompt = "Change jacket";
+        const auto edit_h3_args = build_tela_render_args(edit_h3, QualityTier::Draft, cfg, "e3.png", {});
+
+        StudioShot inpaint_h3 = edit_h3;
+        inpaint_h3.image_task = "inpaint";
+        inpaint_h3.mask_image_path = "mask.png";
+        inpaint_h3.denoise = 0.85;
+        const auto inpaint_h3_args = build_tela_render_args(inpaint_h3, QualityTier::Draft, cfg, "e4.png", {});
+
+        tr.check("compiler.image_edit_and_inpaint_routing",
+                 contains_arg(edit_ideo_args, "src_portrait.png:match") &&
+                 contains_arg(edit_ideo_args, "--snapback") &&
+                 !contains_arg(edit_ideo_args, "--canvas") &&
+                 contains_arg(inpaint_ideo_args, "src_portrait.png:match") &&
+                 !contains_arg(inpaint_ideo_args, "--canvas") &&
+                 contains_arg(edit_h3_args, "src_portrait.png:match") &&
+                 contains_arg(inpaint_h3_args, "--canvas") &&
+                 contains_arg(inpaint_h3_args, "--mask") &&
+                 contains_arg(inpaint_h3_args, "mask.png:feather=8") &&
+                 contains_arg(inpaint_h3_args, "--denoise"));
+
         StudioShot vid_shot;
         vid_shot.mode = ShotMode::FL2VA;
         vid_shot.frames = 49;

@@ -113,11 +113,17 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "generate_asset_image",
-        "Generate a still image asset (Character/Prop/Scene) using selectable Tela models (ideogram_4_6, h3_image, fasth3_omniref_still, h3_fl2va_still, h3_ref2va_still, or custom checkpoint), resolution tier, and aspect ratio.",
+        "Text-to-Image (t2i) and Image Editing (edit / inpaint) using selectable Tela models (Ideogram 4.6 dev with --ref/--snapback, MiniMax-H3-Image with --ref or --canvas/--mask/--denoise, etc.), resolution tier, and aspect ratio.",
         {
             {"kind", {{"type", "string"}, {"enum", {"character", "prop", "scene"}}, {"description", "Target 3-card category"}}},
             {"name", prop_str("Asset name")},
-            {"prompt", prop_str("Generation prompt")},
+            {"prompt", prop_str("Text-to-image or image-editing instruction prompt")},
+            {"task", {{"type", "string"}, {"enum", {"t2i", "edit", "inpaint"}}, {"description", "t2i (default), edit (instruction edit via --ref), or inpaint (mask/canvas edit)"}}},
+            {"sourceAssetId", prop_str("Source image asset ID for image editing / inpainting")},
+            {"sourceImagePath", prop_str("Direct local source image path for image editing / inpainting")},
+            {"maskImagePath", prop_str("Optional mask PNG path (white=edit region, black=keep) for inpainting")},
+            {"denoise", prop_num("Inpainting denoise strength 0.05..1.0 (default 0.75)")},
+            {"snapback", prop_bool("Enable Ideogram --snapback on to lock unedited pixels (default true)")},
             {"model", {{"type", "string"}, {"enum", {"ideogram_4_6", "h3_image", "fasth3_omniref_still", "h3_fl2va_still", "h3_ref2va_still", "custom"}}, {"description", "Image generation model preset (default ideogram_4_6)"}}},
             {"customCheckpoint", prop_str("Checkpoint path or filename when model=custom")},
             {"resolution", {{"type", "string"}, {"enum", {"720p", "1k", "1.5k", "2k"}}, {"description", "Preset resolution tier combined with aspectRatio when width/height omitted"}}},
@@ -128,7 +134,7 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"seed", prop_int("Deterministic seed")},
             {"sampler", prop_str("Optional sampler (euler|dpmpp_2m|heun|lcm)")},
             {"cfg", prop_num("Optional CFG guidance scale (default 1.0)")},
-            {"refAssetIds", prop_arr("Optional reference asset IDs (up to 4)")},
+            {"refAssetIds", prop_arr("Optional additional reference asset IDs (up to 4)")},
             {"useSkinLora", prop_bool("Attach Ideogram skin texture LoRA (:fold) when loraPath is unset")},
             {"loraPath", prop_str("Optional custom LoRA path or filename")},
             {"loraStrength", prop_num("Optional LoRA weight strength (default 0.75)")},

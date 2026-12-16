@@ -468,11 +468,36 @@ std::vector<std::string> build_tela_render_args(
             "--cfg", cfg_str
         });
 
+        const std::string task = lower_ascii(shot.image_task.empty() ? "t2i" : shot.image_task);
+        const bool is_ideogram = (model != "h3_image" && model != "fasth3_omniref_still" &&
+                                  model != "h3_fl2va_still" && model != "h3_ref2va_still" &&
+                                  (model != "custom" || lower_ascii(shot.custom_checkpoint).find("ideogram") != std::string::npos));
+
         int ref_count = 0;
+        if (!shot.source_image_path.empty() && task != "t2i") {
+            if (!is_ideogram && task == "inpaint") {
+                args.insert(args.end(), {
+                    "--canvas", shot.source_image_path,
+                    "--denoise", format_decimal_2(std::clamp(shot.denoise, 0.05, 1.0))
+                });
+                if (!shot.mask_image_path.empty()) {
+                    args.insert(args.end(), {"--mask", shot.mask_image_path + ":feather=8"});
+                }
+            } else {
+                // Instruction edit (--ref <source>:match), plus Ideogram --snapback on;
+                // Ideogram inpaint falls back safely here because Tela v0.5.21 Ideogram rejects --canvas.
+                args.insert(args.end(), {"--ref", shot.source_image_path + ":match"});
+                ++ref_count;
+                if (is_ideogram && shot.snapback) {
+                    args.insert(args.end(), {"--snapback", "on"});
+                }
+            }
+        }
+
         for (const auto& b : shot.refs) {
             if (ref_count >= 4) break;
             if (const auto* a = find_asset_by_id(assets, b.asset_id)) {
-                if (!a->file_path.empty()) {
+                if (!a->file_path.empty() && a->file_path != shot.source_image_path) {
                     const std::string sm = b.size_mode.empty() ? "match" : b.size_mode;
                     args.insert(args.end(), {"--ref", a->file_path + ":" + sm});
                     ++ref_count;

@@ -950,6 +950,19 @@ async function runSuite(cdp, workspaceDir) {
   , '1k 3:4 dims 896x1184')
 
   await captureWindowPng('05_image_studio_dark.png')
+
+  // Test Image Edit & Inpaint Mask Canvas mode
+  await clickSelector('[data-testid="image-task-edit"]')
+  const editPanelOk = await waitFor(() =>
+    evalJson(`Boolean(document.querySelector('[data-testid="edit-controls-panel"]') && document.querySelector('[data-testid="edit-source-select"]'))`)
+  , 'image edit controls mounted')
+  await clickSelector('[data-testid="edit-submode-inpaint"]')
+  const inpaintCanvasOk = await waitFor(() =>
+    evalJson(`Boolean(document.querySelector('[data-testid="inpaint-mask-canvas"]') && document.querySelector('[data-testid="input-denoise"]'))`)
+  , 'inpaint mask canvas & denoise mounted')
+  await captureWindowPng('06_image_edit_dark.png')
+  await clickSelector('[data-testid="image-task-t2i"]')
+
   await clickSelector('[data-testid="mode-video"]')
   const videoRestored = await waitFor(() =>
     evalJson(`Boolean(document.querySelector('[data-testid="region-monitor"]') && document.querySelector('[data-testid="region-storyboard"]'))`)
@@ -957,8 +970,8 @@ async function runSuite(cdp, workspaceDir) {
 
   assertCheck(
     'STUDIO_UI.12_image_studio_models_resolution_and_aspect_ratio',
-    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && videoRestored),
-    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h}`
+    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && editPanelOk && inpaintCanvasOk && videoRestored),
+    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h} edit&inpaint=OK`
   )
 
   // 13. Zero Console Errors & Zero Uncaught Exceptions

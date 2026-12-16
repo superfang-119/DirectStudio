@@ -14,6 +14,7 @@ const api = {
   saveFile: (opts?: { title?: string; defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }): Promise<string | null> =>
     ipcRenderer.invoke('studio:saveFile', opts),
   openPath: (targetPath: string): Promise<boolean> => ipcRenderer.invoke('studio:openPath', targetPath),
+  saveTempMask: (dataUrl: string): Promise<string | null> => ipcRenderer.invoke('studio:saveTempMask', dataUrl),
   copyText: (text: string): Promise<boolean> => ipcRenderer.invoke('studio:copyText', text),
   mediaUrl: (filePath: string): string => buildMediaUrl(filePath)
 }

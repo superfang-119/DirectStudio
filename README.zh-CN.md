@@ -33,7 +33,7 @@
 传统 AI 视频工作流往往分散在零碎的脚本、网页端抽卡与手动文件搬运中。**DirectStudio** 作为 **[DirectCut](https://github.com/superfang-119/DirectCut)** 的官方同系列 AI 前期制片工作台，基于 **C++20 + Node-API v8 + Electron 35 + React 19** 构建，让人类导演与外部 AI 智能体在同一块实时画布上协同制片：
 
 - 🤖 **38 / 38 全软件 MCP（Streamable HTTP `:47921/mcp` + `--mcp` Stdio）**：新建工程、多模型三卡生图、RefMod 概念烘焙、提示词门禁编译、Draft/Refine 队列渲染、FFmpeg QA 与送入 DirectCut 全部原生暴露为 MCP 工具，内置批量原子回滚与 HTTP `403` DNS Rebinding 防护。
-- 🎨 **独立 AI 绘图工作台（多模型 × 分辨率档位 × 8 种宽高比）**：顶栏一键切换「🎬 视频制片 / 🎨 AI 绘图」三栏暗房界面，主力原生支持 **[MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)** 与 **[Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)**（自动识别 `INT8` / `BF16` / `W4A8` / `NVFP4` 多精度并匹配对应 Text Encoder 与 VAE），同时兼容 H3 视频同源静帧及任意本地 `.safetensors` Checkpoint / LoRA；提供 `720p / 1K / 1.5K / 2K / 自定义` 分辨率档位与 `1:1 / 16:9 / 9:16 / 3:4 / 4:3 / 2:3 / 3:2 / 21:9` 宽高比联动、一键超分与直转 `I2VA` 视频镜头。
+- 🎨 **独立 AI 绘图工作台（文生图 & 图片编辑 × 分辨率档位 × 8 种宽高比）**：顶栏一键切换「🎬 视频制片 / 🎨 AI 绘图」三栏暗房界面，主力原生支持 **[MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)** 与 **[Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)**（自动识别 `INT8` / `BF16` / `W4A8` / `NVFP4` 多精度并匹配对应 Text Encoder 与 VAE）；完整覆盖 **文生图（`t2i`）**、**指令式图片编辑（`--ref` / Ideogram `--snapback on` 背景像素锁定）**、**画笔局部蒙版重绘（`--canvas` + `--mask` + `--denoise`）** 及 **原图 vs 编辑前后卷帘对比**；提供 `720p / 1K / 1.5K / 2K / 自定义` 分辨率档位与 `1:1 / 16:9 / 9:16 / 3:4 / 4:3 / 2:3 / 3:2 / 21:9` 宽高比联动、一键超分与直转 `I2VA` 视频镜头。
 
 ### 支持的两大开源图片模型与目录规范（`TELA_MODELS` / `COMFYUI_MODELS`）
 

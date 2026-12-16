@@ -10,6 +10,7 @@ export interface DirectStudioApi {
   pickFile(opts?: { title?: string; filters?: Array<{ name: string; extensions: string[] }> }): Promise<string | null>
   saveFile(opts?: { title?: string; defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }): Promise<string | null>
   openPath(targetPath: string): Promise<boolean>
+  saveTempMask(dataUrl: string): Promise<string | null>
   copyText(text: string): Promise<boolean>
   mediaUrl(filePath: string): string
 }

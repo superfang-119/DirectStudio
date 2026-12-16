@@ -1,7 +1,7 @@
 // Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FALLBACK_IMAGE_MODELS,
   IMAGE_ASPECT_RATIOS,
@@ -14,6 +14,7 @@ import {
   type ImageModelDescriptor,
   type ImageModelId,
   type ImageResolutionTier,
+  type ImageTaskMode,
   type StudioAsset,
   type TelaHardwareStatus
 } from '@shared/studioTypes'
@@ -25,10 +26,16 @@ interface ImageStudioViewProps {
   busy: boolean
   hwStatus: TelaHardwareStatus | null
   onSelectAsset: (assetId: string) => void
+  onImportLocalImage: (kind: 'character' | 'prop' | 'scene') => Promise<StudioAsset | null>
   onGenerateImage: (params: {
     kind: 'character' | 'prop' | 'scene'
     name: string
     prompt: string
+    task?: ImageTaskMode
+    sourceAssetId?: string
+    maskImagePath?: string
+    denoise?: number
+    snapback?: boolean
     model: ImageModelId
     customCheckpoint?: string
     resolution?: Exclude<ImageResolutionTier, 'custom'>
@@ -44,7 +51,7 @@ interface ImageStudioViewProps {
     loraStrength?: number
     upscaler: 'none' | 'relayvsr_x2' | 'seedvr2_7b'
     refAssetIds: string[]
-  }) => Promise<{ assetId: string; wallSec?: number; peakVram?: string; model?: string } | null>
+  }) => Promise<{ assetId: string; wallSec?: number; peakVram?: string; model?: string; task?: string } | null>
   onUpscaleAsset: (asset: StudioAsset, engine: 'relayvsr_x2' | 'seedvr2_7b') => Promise<void>
   onBakeRefMod: (asset: StudioAsset) => Promise<void>
   onBindAsFirstFrame: (asset: StudioAsset) => Promise<void>
@@ -53,7 +60,7 @@ interface ImageStudioViewProps {
   onDeleteAsset: (assetId: string) => void
 }
 
-const PROMPT_PRESETS: Array<{ label: string; kind: 'character' | 'prop' | 'scene'; prompt: string }> = [
+const T2I_PRESETS: Array<{ label: string; kind: 'character' | 'prop' | 'scene'; prompt: string }> = [
   {
     label: '☀ 自然日光人像',
     kind: 'character',
@@ -76,6 +83,29 @@ const PROMPT_PRESETS: Array<{ label: string; kind: 'character' | 'prop' | 'scene
   }
 ]
 
+const EDIT_PRESETS: Array<{ label: string; prompt: string }> = [
+  {
+    label: '🕶 加琥珀太阳镜',
+    prompt: 'Add stylish warm amber round sunglasses, keep her exact face, smile, hair, clothing and bright sunlit background unchanged.'
+  },
+  {
+    label: '👕 换浅蓝牛仔夹克',
+    prompt: 'Change the shirt to a light sky-blue washed denim jacket, keep the subject identity, pose and sunlit background unchanged.'
+  },
+  {
+    label: '🌅 换暖金日落光影',
+    prompt: 'Transform the lighting into golden hour warm sunset rim light while preserving the subject face, structure and composition.'
+  },
+  {
+    label: '🧹 净化杂乱背景',
+    prompt: 'Replace the cluttered background with a clean bright sunlit minimalist architectural terrace, keeping the main subject sharp and identical.'
+  },
+  {
+    label: '🎨 转细腻水彩插画',
+    prompt: 'Restyle the entire scene into bright delicate watercolor illustration with crisp ink linework while keeping original composition.'
+  }
+]
+
 export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   assets,
   selectedAssetId,
@@ -83,6 +113,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   busy,
   hwStatus,
   onSelectAsset,
+  onImportLocalImage,
   onGenerateImage,
   onUpscaleAsset,
   onBakeRefMod,
@@ -117,8 +148,20 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
     [assets]
   )
 
+  const [taskTab, setTaskTab] = useState<'t2i' | 'edit'>('t2i')
+  const [editSubMode, setEditSubMode] = useState<'edit' | 'inpaint'>('edit')
+  const [editSourceId, setEditSourceId] = useState('')
+  const [snapback, setSnapback] = useState(true)
+  const [denoise, setDenoise] = useState(0.85)
+  const [brushSize, setBrushSize] = useState(36)
+  const [hasMaskStrokes, setHasMaskStrokes] = useState(false)
+  const [lastEditSourcePath, setLastEditSourcePath] = useState('')
+  const [compareOriginal, setCompareOriginal] = useState(false)
+  const [comparePct, setComparePct] = useState(50)
+
   const [modelId, setModelId] = useState<ImageModelId>('ideogram_4_6')
   const [customCheckpoint, setCustomCheckpoint] = useState('')
+  const [showExtraModels, setShowExtraModels] = useState(false)
   const [resolutionTier, setResolutionTier] = useState<ImageResolutionTier>('1k')
   const [aspectRatio, setAspectRatio] = useState<ImageAspectRatio>('1:1')
   const [width, setWidth] = useState(1024)
@@ -126,7 +169,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
 
   const [kind, setKind] = useState<'character' | 'prop' | 'scene'>('character')
   const [name, setName] = useState('Sunlit_Hero')
-  const [prompt, setPrompt] = useState(PROMPT_PRESETS[0].prompt)
+  const [prompt, setPrompt] = useState(T2I_PRESETS[0].prompt)
 
   const [steps, setSteps] = useState(8)
   const [seed, setSeed] = useState(20261216)
@@ -138,13 +181,84 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const [upscaler, setUpscaler] = useState<'none' | 'relayvsr_x2' | 'seedvr2_7b'>('none')
   const [refAssetIds, setRefAssetIds] = useState<string[]>([])
 
-  const [showExtraModels, setShowExtraModels] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [zoomActual, setZoomActual] = useState(false)
-  const [lastMeta, setLastMeta] = useState<{ model: string; wallSec: number; peakVram: string } | null>(null)
+  const [lastMeta, setLastMeta] = useState<{ model: string; wallSec: number; peakVram: string; task?: string } | null>(null)
+
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const drawingRef = useRef(false)
+  const maskHistoryRef = useRef<ImageData[]>([])
 
   const activeModel = models.find((m) => m.id === modelId) || models[0]
   const previewAsset = imageAssets.find((a) => a.id === selectedAssetId) || imageAssets[0] || null
+  const editSourceAsset = imageAssets.find((a) => a.id === editSourceId) || previewAsset
+
+  const clearMaskCanvas = () => {
+    const cv = maskCanvasRef.current
+    if (cv) {
+      const ctx = cv.getContext('2d')
+      ctx?.clearRect(0, 0, cv.width, cv.height)
+    }
+    maskHistoryRef.current = []
+    setHasMaskStrokes(false)
+  }
+
+  const undoMaskStroke = () => {
+    const cv = maskCanvasRef.current
+    if (!cv) return
+    const ctx = cv.getContext('2d')
+    if (!ctx) return
+    maskHistoryRef.current.pop()
+    if (maskHistoryRef.current.length === 0) {
+      ctx.clearRect(0, 0, cv.width, cv.height)
+      setHasMaskStrokes(false)
+    } else {
+      ctx.putImageData(maskHistoryRef.current[maskHistoryRef.current.length - 1], 0, 0)
+      setHasMaskStrokes(true)
+    }
+  }
+
+  useEffect(() => {
+    clearMaskCanvas()
+  }, [editSourceAsset?.id, editSubMode, taskTab])
+
+  const switchTaskTab = (next: 't2i' | 'edit') => {
+    setTaskTab(next)
+    setCompareOriginal(false)
+    if (next === 'edit') {
+      if (!editSourceId && previewAsset) {
+        setEditSourceId(previewAsset.id)
+      }
+      if (editSourceAsset && editSourceAsset.width > 0 && editSourceAsset.height > 0) {
+        setWidth(alignDim32(editSourceAsset.width))
+        setHeight(alignDim32(editSourceAsset.height))
+        setResolutionTier('custom')
+      }
+      if (prompt === T2I_PRESETS[0].prompt) {
+        setPrompt(EDIT_PRESETS[0].prompt)
+      }
+      setName(`${(editSourceAsset?.name || 'Image').replace(/_edit$/i, '')}_edit`)
+    } else if (prompt === EDIT_PRESETS[0].prompt) {
+      setPrompt(T2I_PRESETS[0].prompt)
+      setName('Sunlit_Hero')
+    }
+  }
+
+  const startEditWithAsset = (a: StudioAsset) => {
+    setEditSourceId(a.id)
+    onSelectAsset(a.id)
+    setTaskTab('edit')
+    setCompareOriginal(false)
+    if (a.width > 0 && a.height > 0) {
+      setWidth(alignDim32(a.width))
+      setHeight(alignDim32(a.height))
+      setResolutionTier('custom')
+    }
+    setName(`${a.name}_edit`)
+    if (T2I_PRESETS.some((p) => p.prompt === prompt)) {
+      setPrompt(EDIT_PRESETS[0].prompt)
+    }
+  }
 
   const applyModelSelection = (id: ImageModelId) => {
     setModelId(id)
@@ -195,18 +309,91 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
     if (p) setLoraPath(p)
   }
 
+  const exportMaskDataUrl = (): string | null => {
+    const srcCv = maskCanvasRef.current
+    if (!srcCv || !hasMaskStrokes) return null
+    const srcCtx = srcCv.getContext('2d')
+    if (!srcCtx) return null
+    const srcImg = srcCtx.getImageData(0, 0, srcCv.width, srcCv.height)
+    const outCv = document.createElement('canvas')
+    outCv.width = srcCv.width
+    outCv.height = srcCv.height
+    const outCtx = outCv.getContext('2d')
+    if (!outCtx) return null
+    const binImg = outCtx.createImageData(outCv.width, outCv.height)
+    const s = srcImg.data
+    const d = binImg.data
+    for (let i = 0; i < s.length; i += 4) {
+      const val = s[i + 3] > 10 ? 255 : 0
+      d[i] = val
+      d[i + 1] = val
+      d[i + 2] = val
+      d[i + 3] = 255
+    }
+    outCtx.putImageData(binImg, 0, 0)
+    return outCv.toDataURL('image/png')
+  }
+
+  const drawBrushAt = (e: React.PointerEvent<HTMLCanvasElement>, isStart = false) => {
+    const cv = maskCanvasRef.current
+    if (!cv) return
+    const ctx = cv.getContext('2d')
+    if (!ctx) return
+    const rect = cv.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const x = ((e.clientX - rect.left) / rect.width) * cv.width
+    const y = ((e.clientY - rect.top) / rect.height) * cv.height
+    const radius = Math.max(4, (brushSize * cv.width) / rect.width / 2)
+
+    ctx.fillStyle = 'rgba(255, 74, 28, 0.58)'
+    ctx.strokeStyle = 'rgba(255, 74, 28, 0.58)'
+    ctx.lineWidth = radius * 2
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    if (isStart) {
+      ctx.beginPath()
+      ctx.arc(x, y, radius, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+    } else {
+      ctx.lineTo(x, y)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+    }
+    setHasMaskStrokes(true)
+  }
+
   const handleGenerate = async () => {
     if (!prompt.trim()) return
+    if (taskTab === 'edit' && !editSourceAsset) return
     setGenerating(true)
     try {
       const w = alignDim32(width)
       const h = alignDim32(height)
       setWidth(w)
       setHeight(h)
+
+      let maskPath: string | undefined
+      const effectiveTask: ImageTaskMode = taskTab === 't2i' ? 't2i' : editSubMode
+      if (effectiveTask === 'inpaint' && hasMaskStrokes) {
+        const dataUrl = exportMaskDataUrl()
+        if (dataUrl) {
+          const saved = await window.directStudio.saveTempMask(dataUrl)
+          if (saved) maskPath = saved
+        }
+      }
+
       const res = await onGenerateImage({
         kind,
-        name: name.trim() || `${modelId}_img`,
+        name: name.trim() || `${modelId}_${effectiveTask}`,
         prompt,
+        task: effectiveTask,
+        sourceAssetId: taskTab === 'edit' ? editSourceAsset?.id : undefined,
+        maskImagePath: maskPath,
+        denoise: effectiveTask === 'inpaint' ? denoise : undefined,
+        snapback: taskTab === 'edit' ? snapback : undefined,
         model: modelId,
         customCheckpoint: modelId === 'custom' ? customCheckpoint : undefined,
         resolution: resolutionTier !== 'custom' ? resolutionTier : undefined,
@@ -224,11 +411,19 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
         refAssetIds
       })
       if (res?.assetId) {
+        if (taskTab === 'edit' && editSourceAsset?.filePath) {
+          setLastEditSourcePath(editSourceAsset.filePath)
+          setCompareOriginal(true)
+        } else {
+          setLastEditSourcePath('')
+          setCompareOriginal(false)
+        }
         onSelectAsset(res.assetId)
         setLastMeta({
           model: res.model || modelId,
           wallSec: res.wallSec || 0,
-          peakVram: res.peakVram || ''
+          peakVram: res.peakVram || '',
+          task: res.task || effectiveTask
         })
       }
     } finally {
@@ -254,10 +449,13 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
 
   const mpText = ((alignDim32(width) * alignDim32(height)) / 1_000_000).toFixed(2)
   const modelTagOnPreview = previewAsset?.tags.find((t) => t.startsWith('model:'))?.slice(6) || ''
+  const taskTagOnPreview = previewAsset?.tags.find((t) => t.startsWith('task:'))?.slice(5) || ''
+  const isInpaintPainting = taskTab === 'edit' && editSubMode === 'inpaint' && Boolean(editSourceAsset)
+  const isIdeogramSelected = modelId === 'ideogram_4_6' || (modelId === 'custom' && customCheckpoint.toLowerCase().includes('ideogram'))
 
   return (
     <main className="image-studio-main" data-testid="region-image-studio">
-      {/* Left Column: Model Selector, Resolution, Aspect Ratio & Controls */}
+      {/* Left Column: Task Mode (T2I vs Image Edit), Model Selector, Resolution, Aspect Ratio & Controls */}
       <aside className="panel" data-testid="image-studio-controls">
         <div className="panel-header">
           <span className="panel-title">AI 绘图参数台</span>
@@ -267,6 +465,174 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
         </div>
 
         <div className="panel-body">
+          {/* 0. Task Mode Switch: Text-to-Image vs Image Editing */}
+          <div className="task-switch" data-testid="image-task-switch">
+            <button
+              type="button"
+              data-testid="image-task-t2i"
+              className={`task-switch-btn ${taskTab === 't2i' ? 'active' : ''}`}
+              onClick={() => switchTaskTab('t2i')}
+            >
+              ✨ 文生图
+            </button>
+            <button
+              type="button"
+              data-testid="image-task-edit"
+              className={`task-switch-btn ${taskTab === 'edit' ? 'active' : ''}`}
+              onClick={() => switchTaskTab('edit')}
+            >
+              🖌 图片编辑
+            </button>
+          </div>
+
+          {/* 0b. Image Edit Source & Submode Controls */}
+          {taskTab === 'edit' && (
+            <div className="edit-box" data-testid="edit-controls-panel">
+              <div className="field-label" style={{ marginBottom: 6 }}>
+                <span>待编辑原图</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={async () => {
+                      const imp = await onImportLocalImage(kind)
+                      if (imp) startEditWithAsset(imp)
+                    }}
+                  >
+                    📂 导入本地图
+                  </button>
+                  {editSourceAsset && editSourceAsset.width > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => {
+                        setWidth(alignDim32(editSourceAsset.width))
+                        setHeight(alignDim32(editSourceAsset.height))
+                        setResolutionTier('custom')
+                      }}
+                    >
+                      📐 同原图尺寸
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {editSourceAsset ? (
+                <div className="edit-source-row">
+                  <img
+                    className="edit-source-thumb"
+                    src={buildMediaUrl(editSourceAsset.filePath)}
+                    alt={editSourceAsset.name}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <select
+                      className="select"
+                      data-testid="edit-source-select"
+                      value={editSourceAsset.id}
+                      onChange={(e) => {
+                        const found = imageAssets.find((x) => x.id === e.target.value)
+                        if (found) startEditWithAsset(found)
+                      }}
+                      style={{ marginBottom: 4 }}
+                    >
+                      {imageAssets.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.width}×{a.height})
+                        </option>
+                      ))}
+                    </select>
+                    <div style={{ fontSize: 10, color: 'var(--text-1)' }}>
+                      尺寸：{editSourceAsset.width}×{editSourceAsset.height}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ fontSize: 11, color: 'var(--amber)', marginBottom: 6 }}>
+                  当前无图片资产，请先点右上「导入本地图」或先在文生图生成一张底图。
+                </div>
+              )}
+
+              <div className="grid-2" style={{ marginBottom: 6 }}>
+                <button
+                  type="button"
+                  data-testid="edit-submode-instruction"
+                  className={`tier-btn ${editSubMode === 'edit' ? 'active' : ''}`}
+                  onClick={() => setEditSubMode('edit')}
+                >
+                  指令编辑 (推荐)
+                </button>
+                <button
+                  type="button"
+                  data-testid="edit-submode-inpaint"
+                  className={`tier-btn ${editSubMode === 'inpaint' ? 'active' : ''}`}
+                  onClick={() => setEditSubMode('inpaint')}
+                >
+                  局部蒙版 / 重绘
+                </button>
+              </div>
+
+              {editSubMode === 'edit' && isIdeogramSelected && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-1)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-snapback"
+                    checked={snapback}
+                    onChange={(e) => setSnapback(e.target.checked)}
+                  />
+                  <span>开启 Ideogram Snapback（锁定未编辑像素零漂移）</span>
+                </label>
+              )}
+
+              {editSubMode === 'inpaint' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {isIdeogramSelected && (
+                    <div style={{ fontSize: 11, color: 'var(--amber)', lineHeight: 1.4 }}>
+                      ⚠ Ideogram 4.6 dev 仅支持指令式编辑（不支持蒙版重绘）；如需涂抹重绘请切换为 MiniMax-H3-Image：
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-accent"
+                        style={{ marginLeft: 6 }}
+                        onClick={() => applyModelSelection('h3_image')}
+                      >
+                        切至 MiniMax-H3-Image
+                      </button>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span>重绘强度 Denoise: <b>{denoise.toFixed(2)}</b></span>
+                    <input
+                      type="range"
+                      data-testid="input-denoise"
+                      min={0.2}
+                      max={1.0}
+                      step={0.05}
+                      value={denoise}
+                      onChange={(e) => setDenoise(Number(e.target.value))}
+                      style={{ width: 130 }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11 }}>
+                    <span>画笔 {brushSize}px</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={96}
+                      step={2}
+                      value={brushSize}
+                      onChange={(e) => setBrushSize(Number(e.target.value))}
+                      style={{ width: 95 }}
+                    />
+                    <button type="button" className="btn btn-xs" onClick={undoMaskStroke} disabled={!hasMaskStrokes}>撤销笔画</button>
+                    <button type="button" className="btn btn-xs" onClick={clearMaskCanvas} disabled={!hasMaskStrokes}>清空</button>
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-1)' }}>
+                    {hasMaskStrokes ? '✓ 已绘制局部蒙版（将在中间原图红色区域内局部重绘）' : '在中间原图拖动鼠标涂抹局部蒙版；不涂抹则进行全图风格重绘'}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 1. Model Selector (Dual Official Image Models + Expandable Extra) */}
           <div className="field">
             <div className="field-label">
@@ -511,33 +877,39 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
             </div>
           </div>
 
-          {/* 4. Prompt & Sunlit Quick Chips */}
+          {/* 4. Prompt & Quick Presets */}
           <div className="field">
             <div className="field-label">
-              <span>生图提示词</span>
-              <span style={{ color: 'var(--text-2)' }}>阳光开朗基准</span>
+              <span>{taskTab === 'edit' ? '图片编辑指令 (Prompt)' : '文生图提示词 (Prompt)'}</span>
+              <span style={{ color: 'var(--text-2)' }}>{taskTab === 'edit' ? '描述要修改与保留的细节' : '阳光开朗基准'}</span>
             </div>
             <textarea
               className="textarea"
               data-testid="image-studio-prompt"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="描述主体、动作、自然光线与镜头质感..."
+              placeholder={taskTab === 'edit' ? '例如：将衬衫换成浅蓝牛仔夹克，保持面部笑容与阳光背景不变...' : '描述主体、动作、自然光线与镜头质感...'}
             />
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-              {PROMPT_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() => {
-                    setKind(p.kind)
-                    setPrompt(p.prompt)
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
+              {taskTab === 'edit'
+                ? EDIT_PRESETS.map((p) => (
+                    <button key={p.label} type="button" className="btn btn-xs" onClick={() => setPrompt(p.prompt)}>
+                      {p.label}
+                    </button>
+                  ))
+                : T2I_PRESETS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => {
+                        setKind(p.kind)
+                        setPrompt(p.prompt)
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
             </div>
           </div>
 
@@ -614,7 +986,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
           {imageAssets.length > 0 && (
             <div className="field">
               <div className="field-label">
-                <span>参考图融合 (--ref, 最多4张)</span>
+                <span>{taskTab === 'edit' ? '附加风格/道具参考 (--ref)' : '参考图融合 (--ref, 最多4张)'}</span>
                 <span style={{ color: 'var(--text-2)' }}>已选 {refAssetIds.length}/4</span>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -643,32 +1015,56 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
             className="btn btn-accent"
             data-testid="btn-image-studio-generate"
             style={{ width: '100%', padding: '8px 12px', fontSize: 13 }}
-            disabled={busy || generating || !prompt.trim() || (modelId === 'custom' && !customCheckpoint.trim())}
+            disabled={
+              busy ||
+              generating ||
+              !prompt.trim() ||
+              (taskTab === 'edit' && !editSourceAsset) ||
+              (modelId === 'custom' && !customCheckpoint.trim())
+            }
             onClick={() => void handleGenerate()}
           >
-            {generating ? '⏳ Tela 渲染出图中，请稍候...' : `✨ 立即生成图片 (${alignDim32(width)}×${alignDim32(height)})`}
+            {generating
+              ? '⏳ Tela 渲染处理中，请稍候...'
+              : taskTab === 'edit'
+                ? `🖌 应用图片编辑 (${alignDim32(width)}×${alignDim32(height)})`
+                : `✨ 立即生成图片 (${alignDim32(width)}×${alignDim32(height)})`}
           </button>
         </div>
       </aside>
 
-      {/* Center Column: High-Res Darkroom Canvas & Production Handoff */}
+      {/* Center Column: High-Res Darkroom Canvas, Mask Painting & Original Compare */}
       <section className="monitor-stage" data-testid="image-studio-canvas">
         <div className="panel-header" style={{ background: 'var(--bg-1)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <span className="panel-title">
-              {previewAsset ? previewAsset.name : 'AI 绘图高清预览台'}
+              {isInpaintPainting
+                ? `涂抹局部蒙版 · ${editSourceAsset?.name}`
+                : previewAsset
+                  ? previewAsset.name
+                  : 'AI 绘图高清预览台'}
             </span>
-            {previewAsset && (
+            {previewAsset && !isInpaintPainting && (
               <span style={{ color: 'var(--text-1)', fontSize: 11 }}>
                 {previewAsset.width}×{previewAsset.height}
                 {modelTagOnPreview ? ` · ${modelTagOnPreview}` : ''}
+                {taskTagOnPreview && taskTagOnPreview !== 't2i' ? ` · ${taskTagOnPreview}` : ''}
                 {lastMeta && lastMeta.wallSec > 0 ? ` · ${lastMeta.wallSec.toFixed(2)}s` : ''}
                 {lastMeta?.peakVram ? ` · ${lastMeta.peakVram}` : ''}
               </span>
             )}
           </div>
           <div style={{ display: 'flex', gap: 5 }}>
-            {previewAsset && (
+            {previewAsset && lastEditSourcePath && previewAsset.filePath !== lastEditSourcePath && !isInpaintPainting && (
+              <button
+                className={`btn btn-xs ${compareOriginal ? 'btn-accent' : ''}`}
+                data-testid="btn-image-compare"
+                onClick={() => setCompareOriginal(!compareOriginal)}
+              >
+                {compareOriginal ? '退出原图对比' : '⚖ 原图对比'}
+              </button>
+            )}
+            {previewAsset && !isInpaintPainting && (
               <>
                 <button className="btn btn-xs" onClick={() => setZoomActual(!zoomActual)}>
                   {zoomActual ? '适应画布' : '1:1 像素'}
@@ -690,11 +1086,69 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
           </div>
         </div>
 
-        <div className="monitor-viewport" style={{ overflow: zoomActual ? 'auto' : 'hidden' }}>
-          {!previewAsset ? (
+        <div className="monitor-viewport" style={{ overflow: zoomActual && !isInpaintPainting ? 'auto' : 'hidden' }}>
+          {isInpaintPainting && editSourceAsset ? (
+            <div className="canvas-edit-stage">
+              <img
+                src={buildMediaUrl(editSourceAsset.filePath)}
+                alt={editSourceAsset.name}
+                className="monitor-media"
+                draggable={false}
+              />
+              <canvas
+                ref={maskCanvasRef}
+                data-testid="inpaint-mask-canvas"
+                className="inpaint-mask-canvas"
+                width={editSourceAsset.width > 0 ? editSourceAsset.width : 1024}
+                height={editSourceAsset.height > 0 ? editSourceAsset.height : 1024}
+                onPointerDown={(e) => {
+                  drawingRef.current = true
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  drawBrushAt(e, true)
+                }}
+                onPointerMove={(e) => {
+                  if (!drawingRef.current) return
+                  drawBrushAt(e, false)
+                }}
+                onPointerUp={() => {
+                  if (!drawingRef.current) return
+                  drawingRef.current = false
+                  const cv = maskCanvasRef.current
+                  const ctx = cv?.getContext('2d')
+                  if (cv && ctx) {
+                    maskHistoryRef.current.push(ctx.getImageData(0, 0, cv.width, cv.height))
+                  }
+                }}
+                onPointerLeave={() => {
+                  drawingRef.current = false
+                }}
+              />
+            </div>
+          ) : !previewAsset ? (
             <div style={{ textAlign: 'center', color: 'var(--text-2)', lineHeight: 1.9 }}>
-              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>选择模型、分辨率与宽高比即可一键生成</div>
-              <div>支持 Ideogram 4.6 dev、MiniMax H3 Image、FastH3 OmniRef 8-Step 与自定义本地权重</div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>支持文生图与指令/蒙版图片编辑</div>
+              <div>主力搭载 Ideogram 4.6 dev 与 MiniMax-H3-Image · 支持 720p–2K 与 8 种宽高比</div>
+            </div>
+          ) : compareOriginal && lastEditSourcePath ? (
+            <div className="split-compare" data-testid="image-split-compare">
+              <div className="split-layer" style={{ aspectRatio: `${previewAsset.width || 1}/${previewAsset.height || 1}` }}>
+                <img src={buildMediaUrl(previewAsset.filePath)} alt="Edited" />
+                <div style={{ position: 'absolute', inset: 0, clipPath: `inset(0 ${100 - comparePct}% 0 0)` }}>
+                  <img src={buildMediaUrl(lastEditSourcePath)} alt="Original" />
+                </div>
+                <div className="split-divider" style={{ left: `${comparePct}%` }} />
+                <span className="split-tag" style={{ left: 8 }}>原图</span>
+                <span className="split-tag" style={{ right: 8 }}>编辑后</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  value={comparePct}
+                  onChange={(e) => setComparePct(Number(e.target.value))}
+                  style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'ew-resize', width: '100%', height: '100%' }}
+                  aria-label="原图与编辑对比滑块"
+                />
+              </div>
             </div>
           ) : (
             <img
@@ -713,6 +1167,13 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
               <>
                 <button
                   className="btn btn-xs"
+                  disabled={busy || generating}
+                  onClick={() => startEditWithAsset(previewAsset)}
+                >
+                  🖌 以此图为原图编辑
+                </button>
+                <button
+                  className="btn btn-xs"
                   disabled={busy || generating || !hasSelectedShot}
                   onClick={() => void onBindAsFirstFrame(previewAsset)}
                 >
@@ -728,8 +1189,8 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
               </>
             )}
           </div>
-          <span style={{ color: 'var(--text-2)', fontSize: 11, maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {previewAsset?.prompt || '生成后自动注册进三卡资产库，可无缝衔接视频镜头'}
+          <span style={{ color: 'var(--text-2)', fontSize: 11, maxWidth: 380, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {previewAsset?.prompt || '支持文生图与图片编辑，产物直接进入三卡资产库'}
           </span>
         </div>
       </section>
@@ -748,6 +1209,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {imageAssets.map((a) => {
                 const mTag = a.tags.find((t) => t.startsWith('model:'))?.slice(6)
+                const tTag = a.tags.find((t) => t.startsWith('task:'))?.slice(5)
                 return (
                   <div
                     key={a.id}
@@ -760,9 +1222,14 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                     </div>
                     <div className="asset-meta">
                       <div className="asset-name" title={a.name}>{a.name}</div>
-                      {mTag && <div style={{ fontSize: 10, color: 'var(--text-1)' }}>{mTag}</div>}
+                      {(mTag || tTag) && (
+                        <div style={{ fontSize: 10, color: 'var(--text-1)' }}>
+                          {mTag}{tTag && tTag !== 't2i' ? ` · ${tTag}` : ''}
+                        </div>
+                      )}
                       <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
-                        <button className="btn btn-xs" onClick={() => reuseFromAsset(a)}>复用参数</button>
+                        <button className="btn btn-xs" onClick={() => startEditWithAsset(a)}>编辑</button>
+                        <button className="btn btn-xs" onClick={() => reuseFromAsset(a)}>复用</button>
                         <button className="btn btn-xs" onClick={() => onDeleteAsset(a.id)} disabled={busy}>删</button>
                       </div>
                     </div>

@@ -397,6 +397,11 @@ nlohmann::json to_json(const StudioShot& s) {
     if (!s.sampler.empty()) j["sampler"] = s.sampler;
     if (s.cfg_scale > 0.0) j["cfgScale"] = s.cfg_scale;
     if (!s.upscale_after.empty() && s.upscale_after != "none") j["upscaleAfter"] = s.upscale_after;
+    if (!s.image_task.empty() && s.image_task != "t2i") j["imageTask"] = s.image_task;
+    if (!s.source_image_path.empty()) j["sourceImagePath"] = s.source_image_path;
+    if (!s.mask_image_path.empty()) j["maskImagePath"] = s.mask_image_path;
+    j["denoise"] = s.denoise;
+    j["snapback"] = s.snapback;
     return j;
 }
 
@@ -439,6 +444,11 @@ StudioShot shot_from_json(const nlohmann::json& j) {
     read_opt(j, "sampler", s.sampler);
     read_opt(j, "cfgScale", s.cfg_scale);
     read_opt(j, "upscaleAfter", s.upscale_after);
+    read_opt(j, "imageTask", s.image_task);
+    read_opt(j, "sourceImagePath", s.source_image_path);
+    read_opt(j, "maskImagePath", s.mask_image_path);
+    read_opt(j, "denoise", s.denoise);
+    read_opt(j, "snapback", s.snapback);
     return s;
 }
 
