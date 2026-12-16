@@ -30,6 +30,8 @@ public:
 
     static const std::string& instructions();
     static nlohmann::json all_tool_schemas();
+    static nlohmann::json all_resource_descriptors();
+    nlohmann::json read_resource(const std::string& uri) const;
     static nlohmann::json tool_ok(const nlohmann::json& payload);
     static nlohmann::json tool_error(const std::string& message);
 

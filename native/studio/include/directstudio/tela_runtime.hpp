@@ -101,6 +101,7 @@ struct RenderJobRecord {
     std::string output_path;
     std::string log_path;
     double wall_sec = 0.0;
+    std::string input_fingerprint;
     std::string error;
     TelaPerfStats perf;
 };
@@ -214,7 +215,8 @@ public:
         QualityTier tier,
         const std::vector<std::string>& render_args,
         const std::string& output_path,
-        const std::string& log_path);
+        const std::string& log_path,
+        std::string input_fingerprint = {});
 
     bool cancel_job(const std::string& job_id);
     std::optional<RenderJobRecord> get_job(const std::string& job_id) const;

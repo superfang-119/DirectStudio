@@ -979,7 +979,8 @@ std::string RenderJobQueue::enqueue_cli_job(
     QualityTier tier,
     const std::vector<std::string>& render_args,
     const std::string& output_path,
-    const std::string& log_path) {
+    const std::string& log_path,
+    std::string input_fingerprint) {
     auto pj = std::make_shared<PendingJob>();
     pj->record.job_id = directcut::generate_uuid();
     pj->record.shot_id = shot_id;
@@ -988,6 +989,7 @@ std::string RenderJobQueue::enqueue_cli_job(
     pj->record.status = JobStatus::Queued;
     pj->record.output_path = output_path;
     pj->record.log_path = log_path;
+    pj->record.input_fingerprint = std::move(input_fingerprint);
     pj->render_args = render_args;
 
     const std::string id = pj->record.job_id;

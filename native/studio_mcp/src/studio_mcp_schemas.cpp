@@ -2,6 +2,8 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 #include "directstudio/studio_mcp_engine.hpp"
+#include "directstudio/studio_audit.hpp"
+#include "directstudio/prompt_compiler.hpp"
 
 namespace directstudio {
 
@@ -37,13 +39,144 @@ nlohmann::json prop_arr(const char* desc, nlohmann::json items = {{"type", "stri
 
 const std::string& StudioMcpEngine::instructions() {
     static const std::string kInst =
-        "DirectStudio MCP (38 tools): C++20 local AI video production studio powered by Tela "
+        "DirectStudio MCP (38 tools + 5 resources): C++20 local AI video production studio powered by Tela "
         "(Ideogram 4.6 dev, MiniMax H3, LatentUpscaler, RelayVSR 2x/4x, SeedVR2 3B/7B/7B Sharp, RefMod) and DirectCut (.room/.dcut).\n"
-        "Workflow: 1) new_studio_project -> 2) generate_asset_image / import_asset / bake_refmod (Character/Prop/Scene 3-cards) -> "
-        "3) add_shot + bind_shot_refs + lint_h3_prompt -> 4) render_shot_draft (544p 4-step fast preview) -> "
-        "5) refine_shot (balanced_latent_up 1088p default or refine_7b) -> 6) get_shot_contact_sheet / compare_takes / verify_media_qa -> "
+        "Resources (resources/list & resources/read): directstudio://skills/director, directstudio://skills/short-drama, "
+        "directstudio://skills/motion2va, directstudio://skills/upscaler, directstudio://project/current/state.\n"
+        "Workflow: 1) new_studio_project (or templateId) -> 2) generate_asset_image / import_asset / bake_refmod (Character/Prop/Scene 3-cards) -> "
+        "3) add_shot + bind_shot_refs + lint_h3_prompt (supports scope='project' 5-dim preflight audit) -> 4) render_shot_draft (or fingerprint-aware batch_render_shots) -> "
+        "5) refine_shot (balanced_latent_up 1088p default or refine_7b) -> 6) get_shot_contact_sheet (mode='continuity_strip' for cross-shot review) / compare_takes / verify_media_qa -> "
         "7) export_to_directcut (.room) + open_in_directcut.";
     return kInst;
+}
+
+nlohmann::json StudioMcpEngine::all_resource_descriptors() {
+    return nlohmann::json::array({
+        {
+            {"uri", "directstudio://skills/director"},
+            {"name", "DirectStudio 导演与 H3 编译规范"},
+            {"description", "Core H3 CFG=1.0 positive grammar, 3-card character/prop/scene discipline, and cross-shot cutToNext continuity rules."},
+            {"mimeType", "text/markdown"}
+        },
+        {
+            {"uri", "directstudio://skills/short-drama"},
+            {"name", "DirectStudio 竖屏短剧与漫剧工作流"},
+            {"description", "9:16 vertical short-drama pacing, Draft->1088p Refine, and 17k+5 duration/aspect guidelines."},
+            {"mimeType", "text/markdown"}
+        },
+        {
+            {"uri", "directstudio://skills/motion2va"},
+            {"name", "DirectStudio Motion2VA 动作复刻指南"},
+            {"description", "Dual-route Motion2VA guide: FastH3 OmniRef 0.25mp vs Fun ControlNet Union Canny."},
+            {"mimeType", "text/markdown"}
+        },
+        {
+            {"uri", "directstudio://skills/upscaler"},
+            {"name", "DirectStudio RelayVSR & SeedVR2 超分路由指南"},
+            {"description", "2D/3D upscaling routing: RelayVSR 2x/4x speed presets vs SeedVR2 3B/7B/7B Sharp lab color-fix."},
+            {"mimeType", "text/markdown"}
+        },
+        {
+            {"uri", "directstudio://project/current/state"},
+            {"name", "当前工程实时状态与发射前巡检摘要"},
+            {"description", "Live JSON snapshot of current assets, storyboard shots, continuity bindings, and 5-dimension Pre-Flight Audit report."},
+            {"mimeType", "application/json"}
+        }
+    });
+}
+
+nlohmann::json StudioMcpEngine::read_resource(const std::string& uri) const {
+    if (uri == "directstudio://skills/director") {
+        return {
+            {"uri", uri},
+            {"mimeType", "text/markdown"},
+            {"text",
+             "# DirectStudio Director & H3 Compilation Protocol\n\n"
+             "1. **CFG=1.0 Positive Grammar**: MiniMax H3 uses CFG=1.0 without negative prompt slots. Never write `no music`, `without blur`, or `no subtitle`; describe quiet diegetic room tone and crisp focus positively.\n"
+             "2. **Frame Grid & 32px Alignment**: H3 frames auto-snap to `17k + 5` inside `[5, 362]` (2s=56f, 3s=73f, 5s=124f, 8s=192f, 10s=243f, 15s=362f). Width and height must be multiples of 32.\n"
+             "3. **3-Card Disciplines**: Always import or generate clean reference cards (`character`, `prop`, `scene`) or `.safetensors` `refmod` before batch rendering.\n"
+             "4. **Cross-Shot Continuity (`cutToNext`)**: Pair consecutive shots sharing the same `sceneTag` with `{kind: 'action'|'reaction', leadOut, nextFrame, match}` (English, <= 24 words each). DirectStudio compiles bidirectional cues automatically at render time.\n"
+             "5. **Pre-Flight Audit Before GPU**: Run `lint_h3_prompt({scope: 'project'})` and inspect `get_shot_contact_sheet({mode: 'continuity_strip'})` before `batch_render_shots`.\n"}
+        };
+    }
+    if (uri == "directstudio://skills/short-drama") {
+        return {
+            {"uri", uri},
+            {"mimeType", "text/markdown"},
+            {"text",
+             "# DirectStudio Vertical Short-Drama & Motion Comic Playbook\n\n"
+             "- **3-Second Opening Hook**: Use `9:16` (`544x960` draft -> `1088x1920` refine or `768p`), `2s–3s` (`56f–73f`) punchy cuts with clear foreground subject framing.\n"
+             "- **Clean Natural Optical Baseline**: Prefer soft daylight / Morandi palettes, matte skin texture, and balanced key-to-fill ratios rather than crushed shadows or over-saturated templates.\n"
+             "- **Incremental Fingerprints**: Keep `reuseUnchanged: true` during `batch_render_shots` so unmodified shots reuse verified takes automatically while only edited shots and their linked continuity neighbors re-render.\n"}
+        };
+    }
+    if (uri == "directstudio://skills/motion2va") {
+        return {
+            {"uri", uri},
+            {"mimeType", "text/markdown"},
+            {"text",
+             "# DirectStudio Motion2VA Dual-Route Guide\n\n"
+             "- **OmniRef Motion (`omniref_motion`)**: Feeds the driving clip via `--ref <video>:0.25mp` and supports `--audio forced` (for singing/dialogue lip-sync) plus `--ref-cache dna`.\n"
+             "- **Fun ControlNet Union (`controlnet_canny`)**: Auto-extracts a resolution-matched Canny contour MP4 via FFmpeg and applies `--controlnet <path>:<strength>:0.0:<endPct>` (`0.90 / 0.65` default) for choreography and martial arts transfer.\n"}
+        };
+    }
+    if (uri == "directstudio://skills/upscaler") {
+        return {
+            {"uri", uri},
+            {"mimeType", "text/markdown"},
+            {"text",
+             "# DirectStudio RelayVSR & SeedVR2 Routing\n\n"
+             "- **Draft -> Refine**: Keep `balanced_latent_up` (`minimax_h3_latent_upscaler_3d`, ~0.89s, zero deload) as default Pass-2.\n"
+             "- **RelayVSR (`relayvsr_x2` / `relayvsr_x4`)**: Ultra-fast real-time pixel upscaling for clean 2D/video previews (`interval=15` default, `49` ultra-fast).\n"
+             "- **SeedVR2 (`seedvr2_7b` / `seedvr2_7b_sharp`)**: High-detail diffusion restoration with `:color-fix=lab` (or `wavelet`). Always run upscaling through isolated CLI workers (`upscale_media`) rather than inside `tela serve`.\n"}
+        };
+    }
+    if (uri == "directstudio://project/current/state") {
+        StudioProject proj;
+        std::string ws;
+        std::string pf;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            proj = model_.project();
+            ws = workspace_dir_;
+            pf = model_.project_file_path();
+        }
+        const ProjectAuditReport rep = audit_studio_project(proj, QualityTier::Draft);
+        nlohmann::json shots = nlohmann::json::array();
+        for (const auto& s : proj.shots) {
+            shots.push_back({
+                {"id", s.id},
+                {"code", s.code},
+                {"title", s.title},
+                {"mode", to_string(s.mode)},
+                {"resolution", s.video_resolution},
+                {"aspectRatio", s.video_aspect_ratio},
+                {"width", s.width},
+                {"height", s.height},
+                {"frames", s.frames},
+                {"sceneTag", s.scene_tag},
+                {"hasCutToNext", !s.cut_to_next.empty()},
+                {"takeCount", s.takes.size()},
+                {"activeTakeId", s.active_take_id.value_or("")}
+            });
+        }
+        const nlohmann::json doc = {
+            {"workspaceDir", ws},
+            {"projectFilePath", pf},
+            {"projectId", proj.id},
+            {"name", proj.name},
+            {"assetCount", proj.assets.size()},
+            {"shotCount", proj.shots.size()},
+            {"shots", shots},
+            {"audit", to_json(rep)}
+        };
+        return {
+            {"uri", uri},
+            {"mimeType", "application/json"},
+            {"text", doc.dump(2)}
+        };
+    }
+    return nullptr;
 }
 
 nlohmann::json StudioMcpEngine::all_tool_schemas() {
@@ -56,9 +189,10 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "new_studio_project",
-        "Create/reset a fresh DirectStudio project (.dstudio).",
+        "Create/reset a fresh DirectStudio project (.dstudio), optionally instantiated from a built-in genre template.",
         {
             {"name", prop_str("Project title")},
+            {"templateId", prop_str("Optional template ID (tpl_short_drama_9x16 | tpl_comic_16x9 | tpl_mv_stage | tpl_product_tvc | tpl_motion2va_dance | tpl_ab_compare)")},
             {"width", prop_int("Target timeline width, e.g. 1920")},
             {"height", prop_int("Target timeline height, e.g. 1080")},
             {"fps", prop_num("Target timeline FPS, default 24")},
@@ -68,14 +202,21 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "open_studio_project",
-        "Load an existing .dstudio project file from disk.",
-        {{"path", prop_str("Path to .dstudio project file")}},
+        "Load an existing .dstudio project or self-contained portable .dstudio.zip bundle from disk.",
+        {
+            {"path", prop_str("Path to .dstudio or .dstudio.zip file")},
+            {"extractDir", prop_str("Optional destination folder when importing .dstudio.zip")}
+        },
         {"path"}));
 
     list.push_back(make_tool(
         "save_studio_project",
-        "Save current DirectStudio project atomically to .dstudio.",
-        {{"path", prop_str("Destination .dstudio path (optional if already saved)")}}));
+        "Save current DirectStudio project atomically to .dstudio or bundle it as a self-contained portable .dstudio.zip.",
+        {
+            {"path", prop_str("Destination .dstudio or .dstudio.zip path (optional if already saved)")},
+            {"bundle", prop_bool("When true or path ends with .zip, export self-contained portable .dstudio.zip archive")},
+            {"includeTakes", prop_bool("Include rendered shot takes inside .dstudio.zip bundle (default true)")}
+        }));
 
     list.push_back(make_tool(
         "get_hardware_and_tela_status",
@@ -221,6 +362,8 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"motionEndPct", prop_num("ControlNet guidance end ratio (0.2..1.0, default 0.65)")},
             {"motionAudioMode", {{"type", "string"}, {"enum", {"forced", "generate", "none"}}, {"description", "Audio mode for motion2va"}}},
             {"refCacheDna", prop_bool("Enable Tela --ref-cache dna for Ref2VA / Motion2VA")},
+            {"sceneTag", prop_str("Optional scene grouping tag for adjacent cutToNext continuity (e.g. SC01)")},
+            {"cutToNext", prop_obj("Optional cross-shot continuity cue {kind: action|reaction, leadOut, nextFrame, match}")},
             {"insertIndex", prop_int("Optional 0-based insertion index")}
         },
         {"title"}));
@@ -288,6 +431,7 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
         {
             {"shotId", prop_str("Shot ID")},
             {"async", prop_bool("Enqueue asynchronously and return jobId immediately (default false = sync)")},
+            {"reuseUnchanged", prop_bool("Return an existing verified matching Take when input fingerprint is unchanged (default false)")},
             {"vramBudget", prop_str("Optional VRAM budget override (e.g. auto, 3gb, 6gb)")},
             {"outPath", prop_str("Optional explicit output path")}
         },
@@ -300,6 +444,7 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"shotId", prop_str("Shot ID")},
             {"tier", {{"type", "string"}, {"enum", {"balanced_latent_up", "native_1080p", "refine_7b"}}, {"description", "Target refine tier"}}},
             {"async", prop_bool("Enqueue asynchronously (default false = sync)")},
+            {"reuseUnchanged", prop_bool("Return an existing verified matching Take when input fingerprint is unchanged (default false)")},
             {"vramBudget", prop_str("Optional VRAM budget override")},
             {"outPath", prop_str("Optional explicit output path")}
         },
@@ -332,10 +477,13 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "batch_render_shots",
-        "Enqueue draft or refine renders for multiple shots into the background RenderJobQueue.",
+        "Enqueue draft or refine renders for multiple shots into the background RenderJobQueue with SHA-256 input fingerprint reuse.",
         {
             {"shotIds", prop_arr("Shot IDs to render (all shots if empty)")},
             {"tier", {{"type", "string"}, {"enum", {"draft", "balanced_latent_up", "native_1080p", "refine_7b"}}, {"description", "Tier for all queued shots"}}},
+            {"reuseUnchanged", prop_bool("Skip queuing shots whose SHA-256 input fingerprint matches a verified Take (default true)")},
+            {"forceRerun", prop_bool("Force re-render even if input fingerprint matches an existing Take (default false)")},
+            {"dryRun", prop_bool("Plan reusable vs queued shots without launching renders (default false)")},
             {"wait", prop_bool("Block until all queued jobs complete (default false)")}
         }));
 
@@ -357,23 +505,27 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "lint_h3_prompt",
-        "Validate an H3/Ideogram prompt against CFG=1.0 negative-phrase pitfalls and alignment rules.",
+        "Validate an H3/Ideogram prompt against CFG=1.0 negative-phrase pitfalls, OR run a 5-dimension Pre-Flight Audit across the entire project (scope='project').",
         {
-            {"prompt", prop_str("Prompt text")},
+            {"scope", {{"type", "string"}, {"enum", {"prompt", "project"}}, {"description", "'prompt' (default) validates a single prompt; 'project' runs the 5-dimension Pre-Flight Audit across all shots"}}},
+            {"auditProject", prop_bool("Alias for scope='project'")},
+            {"tier", {{"type", "string"}, {"enum", {"draft", "balanced_latent_up", "native_1080p", "refine_7b"}}, {"description", "Target quality tier for fingerprint/reuse audit when scope='project'"}}},
+            {"prompt", prop_str("Prompt text (for scope='prompt')")},
             {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "motion2va", "upscale_only"}}, {"description", "Target generation mode"}}},
             {"durationSec", prop_num("Optional requested duration in seconds to preview aligned 17k+5 frames & seconds")},
             {"frames", prop_int("Optional requested frame count to preview 17k+5 alignment")},
             {"width", prop_int("Optional width to preview 32px alignment")},
             {"height", prop_int("Optional height to preview 32px alignment")},
             {"cfg", prop_num("CFG scale, default 1.0")}
-        },
-        {"prompt"}));
+        }));
 
     // === 5. Visual QA & DirectCut Interop (6) ===
     list.push_back(make_tool(
         "get_shot_contact_sheet",
-        "Generate a multi-frame contact sheet grid PNG for a shot take or video path using FFmpeg.",
+        "Generate a multi-frame contact sheet grid PNG for a shot take/video (mode='single'), or a cross-shot Continuity Strip PNG across storyboard shots (mode='continuity_strip').",
         {
+            {"mode", {{"type", "string"}, {"enum", {"single", "continuity_strip"}}, {"description", "'single' (default) tiles frames of one shot; 'continuity_strip' stitches opening frames across storyboard shots"}}},
+            {"shotIds", prop_arr("Optional shot IDs for mode='continuity_strip' (defaults to all storyboard shots)")},
             {"shotId", prop_str("Shot ID")},
             {"path", prop_str("Direct video path (optional if shotId given)")},
             {"cols", prop_int("Grid columns, default 3")},

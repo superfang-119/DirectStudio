@@ -45,7 +45,8 @@ DirectStudio automatically discovers standard Comfy-Org / Tela model files and i
 | **MiniMax-H3-Image** | [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) | `minimax_h3_image_pruned_(int8_convrot\|bf16\|w4a8\|nvfp4).safetensors` | `qwen3vl_32b_minimax_h3_(nvfp4_awq\|int8_convrot\|bf16).safetensors` | `minimax_h3_image_vae_fp16.safetensors` |
 | **Ideogram 4.6 dev** | [ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy) | `ideogram_4.6_(int8_convrot\|bf16).safetensors` | `qwen3vl_8b_(int8_convrot\|bf16).safetensors` | `flux2-vae.safetensors` |
 - ⚡ **Adaptive Tela Orchestration (Preventing `deload` Thrashing)**: Automatically detects GPU capabilities via `tela.exe --doctor` (`high_vram_split_workers` on 48GB+ GPUs to isolate pixel upscalers from resident generators, or adaptive `--vram-budget` streaming on 8–24GB GPUs).
-- 🛡️ **Built-in Prompt & Alignment Guardrails**: Automatically snaps frame counts to the `17k + 5` (`[5, 362]`) grid, aligns dimensions to multiples of 32, strips buggy image presets, and flags negative phrases prohibited under `CFG=1.0` in real time.
+- 🛡️ **Built-in Prompt, Continuity & Pre-Flight Audit**: Automatically snaps frame counts to the `17k + 5` (`[5, 362]`) grid, aligns dimensions to multiples of 32, strips buggy image presets, runs **5-dimension Pre-Flight Audit** (`lint_h3_prompt(scope='project')`) before spending GPU compute, compiles cross-shot **`cutToNext`** (`action` / `reaction`) continuity cues bidirectionally, extracts multi-shot **Continuity Strips** (`get_shot_contact_sheet(mode='continuity_strip')`), and reuses unchanged shots via **SHA-256 input fingerprinting** (`batch_render_shots`).
+- 🎛 **6-Dimension Director Presets, 6 Genre Templates & Portable `.dstudio.zip`**: One-click Character / Style / Palette / Composition / Rhythm / Camera prompt cards, 6 local Tela genre templates (`new_studio_project(templateId=...)`), self-contained portable `.dstudio.zip` bundling, **5 built-in MCP Resources** (`directstudio://skills/*` + `directstudio://project/current/state`), and one-command host configurator (`pnpm setup:mcp` & `pnpm mcp:check`).
 - 🔍 **Dedicated 2D / 3D Upscale Studio (RelayVSR 2×/4× & SeedVR2 3B/7B/7B Sharp)**: Dedicated 3-column upscaling workbench (`directstudio-cli --upscale`, MCP `upscale_media`, and desktop **🔍 超分放大** tab) supporting both still images and videos, auto-discovering RelayVSR (`x2` / `x4` Flash VAE) and SeedVR2 (`3B` / `7B` / `7B Sharp` + EMA FP16 VAE) weights (ignoring incomplete `.download` fragments), custom scaling (`1.25×–4×`), `INT8` / `BF16`, `color-fix=lab|wavelet|adain|off`, RelayVSR `:interval=15|49`, spatial `tile` / `batch`, `3gb` low-VRAM streaming, split-wipe before/after comparison, and isolated execution preventing `deloaded base generator`.
 - 🐱 **Draft 544p → Refine 1088p + Inline Kitty Preview**: Iterate fast at 544p, upgrade winning shots via `LatentUp 1088p`, `Native 1088p`, or `SeedVR2 7B`, stream Tela `--preview on` (`TELA_PREVIEW_PROTO=kitty`) live HUD/frames directly into the darkroom canvas or emit standard `\x1b_G...;\x1b\\` inline Kitty graphics via `directstudio-cli --kitty-preview` & `inspect_asset_frame(kittyPreview=true)`.
 - 🔄 **One-Click Lossless Handoff to DirectCut**: Export `.room` projects verified by `directcut_core_lib` roundtrip checks and push them directly into a running [DirectCut](https://github.com/superfang-119/DirectCut) instance for timeline editing, transitions, captions, and `-14.0 LUFS` mastering.
@@ -90,7 +91,7 @@ Connect **Claude Code**, **Codex**, **Cursor**, or **Antigravity** directly to y
 }
 ```
 
-Or run headlessly over Stdio (`directstudio-cli.exe --mcp`):
+Or run `pnpm setup:mcp -- --host claude` (supports `agy`, `claude`, `claude-desktop`, `codex`, `cursor`, `opencode`, and verifies tools + 5 MCP Resources with `pnpm mcp:check`), or configure headlessly over Stdio (`directstudio-cli.exe --mcp`):
 
 ```json
 {
@@ -137,10 +138,10 @@ pnpm dist:win
 
 | Gate | Command | Scope |
 |---|---|---|
-| C++20 Core & MCP Self-Test | `pnpm selftest` | `27/27` (`.dstudio` UTF-8 roundtrip, 4 video modes & Motion2VA ControlNet/OmniRef compiler, video duration/resolution/aspect matrix, multi-model & edit routing, RelayVSR/SeedVR2 bundle & specs, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
-| Frontend Unit Tests | `pnpm test:unit` | `6/6` (frame/32px alignment, video & image resolution×ratio matrices, duration-to-frame sync, CFG=1.0 negative detector, media URL & MCP config builder) |
+| C++20 Core & MCP Self-Test | `pnpm selftest` | `31/31` (`.dstudio` UTF-8 roundtrip, SHA-256 fingerprint reuse & cascade invalidation, 5-dim preflight audit & `cutToNext` continuity compiler, 5 MCP Resources, 6 genre templates & `.dstudio.zip` portable bundle roundtrip, 4 video modes & Motion2VA compiler, video/image resolution×ratio matrices, RelayVSR/SeedVR2 bundle & specs, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
+| Frontend Unit Tests & MCP Probe | `pnpm test:unit` & `pnpm mcp:check` | `8/8` unit tests (frame/32px alignment, video & image matrices, duration-to-frame sync, CFG=1.0 negative detector, 6-dim director preset hygiene, JSON/TOML `setup-mcp` configurator) + live Stdio `38 tools / 5 resources` check |
 | Full MCP + Tela E2E | `pnpm test:mcp` | `38/38` tool coverage (`100%`, zero missing) + Stdio parity |
-| CDP Click-Level UI E2E | `pnpm test:ui` | `15/15` real clicks, 4 video modes + Motion2VA UI, Image Studio + Upscale Studio (RelayVSR & SeedVR2), Kitty preview modal, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
+| CDP Click-Level UI E2E | `pnpm test:ui` | `16/16` real clicks, 4 video modes + Motion2VA UI, Image Studio + Upscale Studio (RelayVSR & SeedVR2), 6-dim presets, `cutToNext` continuity, 5-dim audit modal, 6 genre templates, Kitty preview modal, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
 
 - `native/core/` — Shared lossless `.room` / `.dcut` serialization & verification (`directcut_core_lib`)
 - `native/studio/` — C++20 project state machine, H3/Tela prompt compiler, `TelaRuntime` (`WinHTTP` + `JobObject`), DirectCut bridge

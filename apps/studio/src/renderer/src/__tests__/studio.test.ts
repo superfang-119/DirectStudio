@@ -2,7 +2,12 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { DIRECTOR_PRESET_CARDS, DIRECTOR_PRESET_TABS, appendPresetSnippet } from '../../../shared/directorPresets.ts'
+import { detectAgentHosts, setupAgentHost } from '../../../../../../scripts/setup-mcp.mjs'
 import {
   IMAGE_ASPECT_RATIOS,
   IMAGE_RESOLUTION_TIERS,
@@ -89,6 +94,57 @@ describe('DirectStudio Renderer Helpers', () => {
         assert.equal(d.width % 32, 0)
         assert.equal(d.height % 32, 0)
       }
+    }
+  })
+
+  it('validates 6-dimension director presets have zero forbidden terms or H3 poison words', () => {
+    assert.equal(DIRECTOR_PRESET_TABS.length, 6)
+    assert.equal(DIRECTOR_PRESET_CARDS.length, 24)
+    const forbidden = /(seedream|dreamina|jimeng|即梦|no music|no background music|without music|dewy|glossy|perspiration sheen|dramatic teal and orange)/i
+    for (const c of DIRECTOR_PRESET_CARDS) {
+      assert.ok(c.promptSnippet.trim().length > 20, `Preset ${c.id} snippet too short`)
+      assert.equal(forbidden.test(c.promptSnippet), false, `Forbidden term in ${c.id}`)
+      assert.equal(forbidden.test(c.description), false, `Forbidden term in ${c.id} desc`)
+    }
+    const once = appendPresetSnippet('Warm morning room', DIRECTOR_PRESET_CARDS[0].promptSnippet)
+    const twice = appendPresetSnippet(once, DIRECTOR_PRESET_CARDS[0].promptSnippet)
+    assert.equal(once, twice)
+  })
+
+  it('safely configures and uninstalls DirectStudio MCP entries in JSON and Codex TOML without clobbering existing servers', () => {
+    const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'directstudio_mcp_setup_'))
+    try {
+      const jsonCfg = path.join(tmpRoot, 'claude.json')
+      writeFileSync(jsonCfg, JSON.stringify({ mcpServers: { existing_tool: { command: 'foo' } }, theme: 'dark' }, null, 2))
+      setupAgentHost('claude', { configFile: jsonCfg, transport: 'http', endpoint: 'http://127.0.0.1:47921/mcp' })
+      const parsedAfterAdd = JSON.parse(readFileSync(jsonCfg, 'utf-8'))
+      assert.deepEqual(parsedAfterAdd.mcpServers.existing_tool, { command: 'foo' })
+      assert.equal(parsedAfterAdd.theme, 'dark')
+      assert.deepEqual(parsedAfterAdd.mcpServers.directstudio, { url: 'http://127.0.0.1:47921/mcp' })
+
+      setupAgentHost('claude', { configFile: jsonCfg, uninstall: true })
+      const parsedAfterDel = JSON.parse(readFileSync(jsonCfg, 'utf-8'))
+      assert.deepEqual(parsedAfterDel.mcpServers.existing_tool, { command: 'foo' })
+      assert.equal(parsedAfterDel.mcpServers.directstudio, undefined)
+
+      const tomlCfg = path.join(tmpRoot, 'codex_config.toml')
+      writeFileSync(tomlCfg, 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "bar"\n')
+      setupAgentHost('codex', { configFile: tomlCfg, transport: 'stdio', cliExe: 'C:\\DirectStudio\\directstudio-cli.exe' })
+      const tomlAdd = readFileSync(tomlCfg, 'utf-8')
+      assert.ok(tomlAdd.includes('model = "gpt-5"'))
+      assert.ok(tomlAdd.includes('[mcp_servers.other]'))
+      assert.ok(tomlAdd.includes('[mcp_servers.directstudio]'))
+      assert.ok(tomlAdd.includes('args = ["--mcp"]'))
+
+      setupAgentHost('codex', { configFile: tomlCfg, uninstall: true })
+      const tomlDel = readFileSync(tomlCfg, 'utf-8')
+      assert.ok(tomlDel.includes('[mcp_servers.other]'))
+      assert.equal(tomlDel.includes('[mcp_servers.directstudio]'), false)
+
+      const hosts = detectAgentHosts({ homeDir: tmpRoot, appDataDir: tmpRoot })
+      assert.equal(hosts.length, 6)
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
     }
   })
 })

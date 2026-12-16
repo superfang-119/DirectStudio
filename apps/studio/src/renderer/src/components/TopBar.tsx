@@ -16,8 +16,10 @@ interface TopBarProps {
   mcpStatus: McpStatus
   onChangeWorkspaceMode: (mode: WorkspaceMode) => void
   onNewProject: () => void
+  onOpenTemplatesModal: () => void
   onOpenProject: () => void
   onSaveProject: () => void
+  onExportBundle: () => void
   onUndo: () => void
   onRedo: () => void
   onToggleTheme: () => void
@@ -39,8 +41,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   mcpStatus,
   onChangeWorkspaceMode,
   onNewProject,
+  onOpenTemplatesModal,
   onOpenProject,
   onSaveProject,
+  onExportBundle,
   onUndo,
   onRedo,
   onToggleTheme,
@@ -107,8 +111,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         </div>
         <button className="btn btn-xs" onClick={onNewProject} disabled={busy}>新建</button>
+        <button className="btn btn-xs" data-testid="btn-templates" onClick={onOpenTemplatesModal} disabled={busy} title="从 6 套内置剧种/工作流模板一键创建">📚 模板</button>
         <button className="btn btn-xs" onClick={onOpenProject} disabled={busy}>打开</button>
         <button className="btn btn-xs" onClick={onSaveProject} disabled={busy}>保存</button>
+        <button className="btn btn-xs" data-testid="btn-export-bundle" onClick={onExportBundle} disabled={busy} title="导出包含全部资产的自包含便携 .dstudio.zip 包">📦 导出包</button>
         <button className="btn btn-xs" data-testid="btn-undo" onClick={onUndo} disabled={!canUndo || busy} title="Ctrl+Z">撤销</button>
         <button className="btn btn-xs" data-testid="btn-redo" onClick={onRedo} disabled={!canRedo || busy} title="Ctrl+Y">重做</button>
       </div>

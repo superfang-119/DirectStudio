@@ -15,6 +15,7 @@ interface StoryboardDockProps {
   onAddShot: () => void
   onDeleteShot: (id: string) => void
   onMoveShot: (id: string, delta: -1 | 1) => void
+  onOpenAuditModal: () => void
   onBatchDraft: () => void
   onExportRoughCut: () => void
   onCancelJob: (jobId: string) => void
@@ -31,6 +32,7 @@ export const StoryboardDock: React.FC<StoryboardDockProps> = ({
   onAddShot,
   onDeleteShot,
   onMoveShot,
+  onOpenAuditModal,
   onBatchDraft,
   onExportRoughCut,
   onCancelJob
@@ -61,6 +63,9 @@ export const StoryboardDock: React.FC<StoryboardDockProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button className="btn btn-xs" data-testid="btn-preflight-audit" onClick={onOpenAuditModal} disabled={busy || shots.length === 0} title="发射前 5 维巡检与 SHA-256 增量复用规划">
+            🛡 发射前巡检
+          </button>
           <button className="btn btn-xs" onClick={onBatchDraft} disabled={busy || shots.length === 0}>
             批量 Draft 入队
           </button>

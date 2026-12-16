@@ -341,6 +341,7 @@ nlohmann::json to_json(const ShotTake& t) {
     j["wallSec"] = t.wall_sec;
     j["peakVramGib"] = t.peak_vram_gib;
     j["hasAudio"] = t.has_audio;
+    if (!t.input_fingerprint.empty()) j["inputFingerprint"] = t.input_fingerprint;
     j["engineSummary"] = t.engine_summary;
     j["createdAt"] = t.created_at;
     return j;
@@ -362,6 +363,7 @@ ShotTake take_from_json(const nlohmann::json& j) {
     read_opt(j, "wallSec", t.wall_sec);
     read_opt(j, "peakVramGib", t.peak_vram_gib);
     read_opt(j, "hasAudio", t.has_audio);
+    read_opt(j, "inputFingerprint", t.input_fingerprint);
     read_opt(j, "engineSummary", t.engine_summary);
     read_opt(j, "createdAt", t.created_at);
     return t;
@@ -403,6 +405,15 @@ nlohmann::json to_json(const StudioShot& s) {
     j["takes"] = nlohmann::json::array();
     for (const auto& t : s.takes) j["takes"].push_back(to_json(t));
     if (s.active_take_id.has_value()) j["activeTakeId"] = *s.active_take_id;
+    if (!s.scene_tag.empty()) j["sceneTag"] = s.scene_tag;
+    if (!s.cut_to_next.empty()) {
+        j["cutToNext"] = {
+            {"kind", s.cut_to_next.kind},
+            {"leadOut", s.cut_to_next.lead_out},
+            {"nextFrame", s.cut_to_next.next_frame},
+            {"match", s.cut_to_next.match}
+        };
+    }
     j["notes"] = s.notes;
     j["imageModel"] = s.image_model;
     if (!s.custom_checkpoint.empty()) j["customCheckpoint"] = s.custom_checkpoint;
@@ -459,6 +470,14 @@ StudioShot shot_from_json(const nlohmann::json& j) {
         for (const auto& t : j.at("takes")) s.takes.push_back(take_from_json(t));
     }
     if (j.contains("activeTakeId") && j.at("activeTakeId").is_string()) s.active_take_id = j.at("activeTakeId").get<std::string>();
+    read_opt(j, "sceneTag", s.scene_tag);
+    if (j.contains("cutToNext") && j.at("cutToNext").is_object()) {
+        const auto& c = j.at("cutToNext");
+        read_opt(c, "kind", s.cut_to_next.kind);
+        read_opt(c, "leadOut", s.cut_to_next.lead_out);
+        read_opt(c, "nextFrame", s.cut_to_next.next_frame);
+        read_opt(c, "match", s.cut_to_next.match);
+    }
     read_opt(j, "notes", s.notes);
     read_opt(j, "imageModel", s.image_model);
     read_opt(j, "customCheckpoint", s.custom_checkpoint);

@@ -129,7 +129,9 @@ std::vector<std::string> build_tela_render_args(
     const TelaConfig& cfg,
     const std::string& output_path,
     const std::vector<StudioAsset>& assets,
-    const std::string& vram_budget_override = {});
+    const std::string& vram_budget_override = {},
+    const StudioShot* prev_shot = nullptr,
+    const StudioShot* next_shot = nullptr);
 
 /// Builds CLI arguments for standalone 2D/3D upscaling (`tela render -i <in> --upscaler ... -o <out>`).
 std::vector<std::string> build_tela_upscale_args(

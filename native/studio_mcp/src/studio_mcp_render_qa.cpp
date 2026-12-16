@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <sstream>
 #include <thread>
@@ -13,6 +14,7 @@
 #include "directstudio/directcut_bridge.hpp"
 #include "directstudio/kitty_preview.hpp"
 #include "directstudio/prompt_compiler.hpp"
+#include "directstudio/studio_audit.hpp"
 
 namespace fs = std::filesystem;
 
@@ -188,6 +190,7 @@ void StudioMcpEngine::on_render_job_completed(const RenderJobRecord& rec) {
     ShotTake tk;
     tk.tier = rec.tier;
     tk.output_path = rec.output_path;
+    tk.input_fingerprint = rec.input_fingerprint;
     tk.wall_sec = rec.wall_sec;
     tk.peak_vram_gib = parse_peak_vram_gib(rec.perf.peak_vram);
     tk.engine_summary = rec.perf.raw_line;
@@ -805,6 +808,19 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
 
     // 3. Render, Refine, Upscale & Job Queue (8 of 8 in module 4)
     if (name == "lint_h3_prompt") {
+        const std::string scope = args.value("scope", "prompt");
+        const bool audit_project = (scope == "project") || args.value("auditProject", false);
+        if (audit_project) {
+            const QualityTier tier = parse_quality_tier(args.value("tier", "draft")).value_or(QualityTier::Draft);
+            StudioProject proj_copy;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                proj_copy = model_.project();
+            }
+            const ProjectAuditReport rep = audit_studio_project(proj_copy, tier);
+            return tool_ok(to_json(rep));
+        }
+
         const std::string prompt = args.value("prompt", "");
         const std::string mode_s = args.value("mode", "fl2va");
         const auto m = parse_shot_mode(mode_s).value_or(ShotMode::FL2VA);
@@ -842,6 +858,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
     if (name == "render_shot_draft" || name == "refine_shot") {
         const std::string shot_id = args.value("shotId", "");
         const bool is_async = args.value("async", false);
+        const bool reuse_unchanged = args.value("reuseUnchanged", false);
         const std::string vram_ov = args.value("vramBudget", "");
 
         QualityTier tier = (name == "render_shot_draft") ? QualityTier::Draft : QualityTier::BalancedLatentUp;
@@ -851,6 +868,8 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         }
 
         StudioShot shot;
+        std::optional<StudioShot> prev_shot;
+        std::optional<StudioShot> next_shot;
         TelaConfig cfg;
         std::vector<StudioAsset> assets;
         std::string out_path;
@@ -858,9 +877,18 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         std::string cache_dir;
         {
             std::lock_guard<std::mutex> lk(mu_);
-            const auto* s = model_.project().find_shot(shot_id);
-            if (!s) return tool_error("Shot not found: " + shot_id);
-            shot = *s;
+            const auto& all_shots = model_.project().shots;
+            size_t found_idx = all_shots.size();
+            for (size_t i = 0; i < all_shots.size(); ++i) {
+                if (all_shots[i].id == shot_id) {
+                    found_idx = i;
+                    break;
+                }
+            }
+            if (found_idx == all_shots.size()) return tool_error("Shot not found: " + shot_id);
+            shot = all_shots[found_idx];
+            if (found_idx > 0) prev_shot = all_shots[found_idx - 1];
+            if (found_idx + 1 < all_shots.size()) next_shot = all_shots[found_idx + 1];
             cfg = model_.project().tela_config;
             assets = model_.project().assets;
             const std::string ext = (shot.mode == ShotMode::Image) ? ".png" : ".mp4";
@@ -872,6 +900,24 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             cache_dir = resolve_work_path("", "cache");
         }
 
+        const StudioShot* prev_ptr = prev_shot.has_value() ? &*prev_shot : nullptr;
+        const StudioShot* next_ptr = next_shot.has_value() ? &*next_shot : nullptr;
+        const std::string expected_fp = compute_shot_input_fingerprint(shot, tier, assets, prev_ptr, next_ptr);
+        if (reuse_unchanged) {
+            if (const auto* rt = find_reusable_take(shot, tier, expected_fp)) {
+                return tool_ok({
+                    {"ok", true},
+                    {"reused", true},
+                    {"shotId", shot.id},
+                    {"tier", to_string(tier)},
+                    {"inputFingerprint", expected_fp},
+                    {"activeTakeId", rt->id},
+                    {"outputPath", rt->output_path},
+                    {"take", to_json(*rt)}
+                });
+            }
+        }
+
         const auto lr = lint_h3_prompt(shot.prompt, shot.mode, 1.0);
         if (!lr.ok) {
             return tool_error("Prompt lint failed before render: " + lr.issues[0].message);
@@ -880,14 +926,16 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         if (!prepare_shot_for_render(shot, tier, cfg, assets, cache_dir, prep_err)) {
             return tool_error(prep_err);
         }
-        const auto render_args = build_tela_render_args(shot, tier, cfg, out_path, assets, vram_ov);
+        const auto render_args = build_tela_render_args(shot, tier, cfg, out_path, assets, vram_ov, prev_ptr, next_ptr);
         const std::string job_id = job_queue_.enqueue_cli_job(
-            shot.id, shot.code + " (" + to_string(tier) + ")", tier, render_args, out_path, log_path);
+            shot.id, shot.code + " (" + to_string(tier) + ")", tier, render_args, out_path, log_path, expected_fp);
 
         if (is_async) {
             return tool_ok({
                 {"ok", true},
                 {"async", true},
+                {"reused", false},
+                {"inputFingerprint", expected_fp},
                 {"jobId", job_id},
                 {"shotId", shot.id},
                 {"tier", to_string(tier)},
@@ -901,6 +949,8 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         }
         nlohmann::json res = job_to_json(*rec);
         res["ok"] = true;
+        res["reused"] = false;
+        res["inputFingerprint"] = expected_fp;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (const auto* s = model_.project().find_shot(shot_id)) {
@@ -1050,13 +1100,24 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
     if (name == "batch_render_shots") {
         const QualityTier tier = parse_quality_tier(args.value("tier", "draft")).value_or(QualityTier::Draft);
         const bool wait = args.value("wait", false);
+        const bool reuse_unchanged = args.value("reuseUnchanged", true);
+        const bool force_rerun = args.value("forceRerun", false);
+        const bool dry_run = args.value("dryRun", false);
         std::vector<std::string> target_ids;
         if (args.contains("shotIds") && args.at("shotIds").is_array()) {
             target_ids = args.at("shotIds").get<std::vector<std::string>>();
         }
 
-        struct BatchItem { StudioShot shot; std::string out_path; };
+        struct BatchItem {
+            size_t index = 0;
+            StudioShot shot;
+            std::string out_path;
+            std::string fp;
+            bool reused = false;
+            std::string reused_take_id;
+        };
         std::vector<BatchItem> items;
+        std::vector<StudioShot> all_shots;
         TelaConfig cfg;
         std::vector<StudioAsset> assets;
         std::string cache_dir;
@@ -1064,29 +1125,61 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             std::lock_guard<std::mutex> lk(mu_);
             cfg = model_.project().tela_config;
             assets = model_.project().assets;
+            all_shots = model_.project().shots;
             cache_dir = resolve_work_path("", "cache");
-            for (const auto& s : model_.project().shots) {
+            for (size_t i = 0; i < all_shots.size(); ++i) {
+                const auto& s = all_shots[i];
                 if (!target_ids.empty() && std::find(target_ids.begin(), target_ids.end(), s.id) == target_ids.end()) {
                     continue;
                 }
                 const std::string ext = (s.mode == ShotMode::Image) ? ".png" : ".mp4";
                 const std::string out_path = resolve_work_path(make_unique_stem(s.code + "_" + to_string(tier)) + ext, "renders");
-                items.push_back({s, out_path});
+                items.push_back({i, s, out_path, {}, false, {}});
             }
         }
+
         std::vector<std::string> queued_jobs;
+        nlohmann::json queued_shot_ids = nlohmann::json::array();
+        nlohmann::json reused_shot_ids = nlohmann::json::array();
+
         for (auto& it : items) {
+            const StudioShot* prev_ptr = (it.index > 0) ? &all_shots[it.index - 1] : nullptr;
+            const StudioShot* next_ptr = (it.index + 1 < all_shots.size()) ? &all_shots[it.index + 1] : nullptr;
+            it.fp = compute_shot_input_fingerprint(it.shot, tier, assets, prev_ptr, next_ptr);
+
+            if (reuse_unchanged && !force_rerun) {
+                if (const auto* rt = find_reusable_take(it.shot, tier, it.fp)) {
+                    it.reused = true;
+                    it.reused_take_id = rt->id;
+                    reused_shot_ids.push_back(it.shot.id);
+                    continue;
+                }
+            }
+            queued_shot_ids.push_back(it.shot.id);
+            if (dry_run) continue;
+
             std::string prep_err;
             if (!prepare_shot_for_render(it.shot, tier, cfg, assets, cache_dir, prep_err)) {
                 return tool_error(it.shot.code + ": " + prep_err);
             }
-            const auto rargs = build_tela_render_args(it.shot, tier, cfg, it.out_path, assets);
-            queued_jobs.push_back(job_queue_.enqueue_cli_job(it.shot.id, it.shot.code + " batch", tier, rargs, it.out_path, it.out_path + ".log"));
+            const auto rargs = build_tela_render_args(it.shot, tier, cfg, it.out_path, assets, {}, prev_ptr, next_ptr);
+            queued_jobs.push_back(job_queue_.enqueue_cli_job(
+                it.shot.id, it.shot.code + " batch", tier, rargs, it.out_path, it.out_path + ".log", it.fp));
         }
-        if (wait) {
+        if (wait && !dry_run && !queued_jobs.empty()) {
             job_queue_.wait_all();
         }
-        return tool_ok({{"ok", true}, {"jobIds", queued_jobs}, {"count", queued_jobs.size()}, {"waited", wait}});
+        return tool_ok({
+            {"ok", true},
+            {"jobIds", queued_jobs},
+            {"count", queued_jobs.size()},
+            {"queuedShotIds", queued_shot_ids},
+            {"reusedShotIds", reused_shot_ids},
+            {"queuedCount", queued_shot_ids.size()},
+            {"reusedCount", reused_shot_ids.size()},
+            {"dryRun", dry_run},
+            {"waited", wait}
+        });
     }
 
     if (name == "get_job_queue") {
@@ -1129,6 +1222,116 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
 
     // 4. Visual QA & DirectCut Interop (6 of 6 in module 5)
     if (name == "get_shot_contact_sheet") {
+        const std::string sheet_mode = args.value("mode", "single");
+        if (sheet_mode == "continuity_strip") {
+            std::vector<std::string> req_ids;
+            if (args.contains("shotIds") && args.at("shotIds").is_array()) {
+                req_ids = args.at("shotIds").get<std::vector<std::string>>();
+            }
+            struct StripEntry {
+                std::string shot_id;
+                std::string code;
+                std::string scene_tag;
+                nlohmann::json cut_to_next;
+                std::string prompt;
+                std::string source_path;
+                std::string source_kind;
+            };
+            std::vector<StripEntry> entries;
+            std::string out_path;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                const auto& proj = model_.project();
+                const std::string req_out = args.value("outPath", "");
+                out_path = req_out.empty()
+                    ? resolve_work_path(make_unique_stem("continuity_strip") + ".png", "qa")
+                    : resolve_work_path(req_out, "qa");
+                for (const auto& s : proj.shots) {
+                    if (!req_ids.empty() && std::find(req_ids.begin(), req_ids.end(), s.id) == req_ids.end()) {
+                        continue;
+                    }
+                    std::string src;
+                    std::string skind = "none";
+                    if (s.first_frame_asset_id.has_value() && !s.first_frame_asset_id->empty()) {
+                        if (const auto* a = proj.find_asset(*s.first_frame_asset_id)) {
+                            if (!a->file_path.empty() && fs::exists(directcut::utf8_to_path(a->file_path))) {
+                                src = a->file_path;
+                                skind = "first_frame";
+                            }
+                        }
+                    }
+                    if (src.empty()) {
+                        if (const auto* tk = s.resolved_take(); tk && !tk->output_path.empty() &&
+                            fs::exists(directcut::utf8_to_path(tk->output_path))) {
+                            src = tk->output_path;
+                            skind = "active_take";
+                        }
+                    }
+                    if (src.empty()) continue;
+                    nlohmann::json cjson = nullptr;
+                    if (!s.cut_to_next.empty()) {
+                        cjson = {
+                            {"kind", s.cut_to_next.kind},
+                            {"leadOut", s.cut_to_next.lead_out},
+                            {"nextFrame", s.cut_to_next.next_frame},
+                            {"match", s.cut_to_next.match}
+                        };
+                    }
+                    entries.push_back({s.id, s.code, s.scene_tag, cjson, s.prompt, src, skind});
+                }
+            }
+            if (entries.empty()) {
+                return tool_error("get_shot_contact_sheet(continuity_strip): no shots have an opening frame or rendered take yet");
+            }
+            const fs::path op = directcut::utf8_to_path(out_path);
+            if (op.has_parent_path()) {
+                std::error_code ec;
+                fs::create_directories(op.parent_path(), ec);
+            }
+            std::vector<std::string> ff_args = {"-y"};
+            for (const auto& e : entries) {
+                ff_args.push_back("-i");
+                ff_args.push_back(e.source_path);
+            }
+            std::ostringstream fc;
+            for (size_t i = 0; i < entries.size(); ++i) {
+                fc << "[" << i << ":v]select='eq(n,0)',scale=-2:360,setsar=1[v" << i << "];";
+            }
+            if (entries.size() == 1) {
+                ff_args.insert(ff_args.end(), {"-filter_complex", "[0:v]select='eq(n,0)',scale=-2:360,setsar=1[out]", "-map", "[out]", "-frames:v", "1", out_path});
+            } else {
+                for (size_t i = 0; i < entries.size(); ++i) fc << "[v" << i << "]";
+                fc << "hstack=inputs=" << entries.size() << "[out]";
+                ff_args.insert(ff_args.end(), {"-filter_complex", fc.str(), "-map", "[out]", "-frames:v", "1", out_path});
+            }
+            const ProcessRunResult fr = run_external_process(resolve_ffmpeg_executable(), ff_args, {}, {}, 60, nullptr);
+            if (fr.exit_code != 0 || !fs::exists(op)) {
+                return tool_error("FFmpeg continuity strip failed: " + fr.output);
+            }
+            const MediaProbeInfo out_pb = probe_media_file(out_path, false);
+            nlohmann::json fmeta = nlohmann::json::array();
+            for (const auto& e : entries) {
+                fmeta.push_back({
+                    {"shotId", e.shot_id},
+                    {"code", e.code},
+                    {"sceneTag", e.scene_tag},
+                    {"cutToNext", e.cut_to_next},
+                    {"sourceKind", e.source_kind},
+                    {"sourcePath", e.source_path},
+                    {"prompt", e.prompt}
+                });
+            }
+            return tool_ok({
+                {"ok", true},
+                {"mode", "continuity_strip"},
+                {"outputPath", out_path},
+                {"width", out_pb.width},
+                {"height", out_pb.height},
+                {"frameCount", entries.size()},
+                {"frames", fmeta}
+            });
+        }
+
         std::string in_path = args.value("path", "");
         const std::string shot_id = args.value("shotId", "");
         const int cols = std::clamp(args.value("cols", 3), 1, 6);

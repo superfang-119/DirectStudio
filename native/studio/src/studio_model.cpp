@@ -197,6 +197,23 @@ bool StudioModel::update_shot(const std::string& shot_id, const nlohmann::json& 
     if (patch.contains("spark") && patch.at("spark").is_boolean())          s->spark = patch.at("spark").get<bool>();
     if (patch.contains("generateAudio") && patch.at("generateAudio").is_boolean()) s->generate_audio = patch.at("generateAudio").get<bool>();
     if (patch.contains("dials") && patch.at("dials").is_array())            s->dials = patch.at("dials").get<std::vector<std::string>>();
+    if (patch.contains("sceneTag") && patch.at("sceneTag").is_string())    s->scene_tag = patch.at("sceneTag").get<std::string>();
+    if (patch.contains("cutToNext")) {
+        const auto& c = patch.at("cutToNext");
+        if (c.is_null()) {
+            s->cut_to_next = {};
+        } else if (c.is_object()) {
+            const std::string k = c.value("kind", s->cut_to_next.kind);
+            if (k.empty()) {
+                s->cut_to_next = {};
+            } else {
+                if (k == "action" || k == "reaction") s->cut_to_next.kind = k;
+                if (c.contains("leadOut") && c.at("leadOut").is_string()) s->cut_to_next.lead_out = c.at("leadOut").get<std::string>();
+                if (c.contains("nextFrame") && c.at("nextFrame").is_string()) s->cut_to_next.next_frame = c.at("nextFrame").get<std::string>();
+                if (c.contains("match") && c.at("match").is_string()) s->cut_to_next.match = c.at("match").get<std::string>();
+            }
+        }
+    }
     if (patch.contains("notes") && patch.at("notes").is_string())           s->notes = patch.at("notes").get<std::string>();
     if (patch.contains("imageModel") && patch.at("imageModel").is_string()) s->image_model = patch.at("imageModel").get<std::string>();
     if (patch.contains("customCheckpoint") && patch.at("customCheckpoint").is_string()) s->custom_checkpoint = patch.at("customCheckpoint").get<std::string>();

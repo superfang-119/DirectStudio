@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { buildAgentMcpConfigs } from '../shared/studioTypes'
+import { configureAgentHost, detectAllAgentHosts } from './mcpHosts'
 import { studioBridge } from './studioBridge'
 
 protocol.registerSchemesAsPrivileged([
@@ -70,6 +71,15 @@ function registerIpc(): void {
   ipcMain.handle('studio:getAgentConfigs', () => {
     const st = studioBridge.getMcpStatus()
     return buildAgentMcpConfigs(st.url, studioBridge.locateCliExePath())
+  })
+
+  ipcMain.handle('studio:detectAgentHosts', () => {
+    return detectAllAgentHosts()
+  })
+
+  ipcMain.handle('studio:setupAgentHost', (_evt, host: string, transport: 'stdio' | 'http' = 'stdio') => {
+    const st = studioBridge.getMcpStatus()
+    return configureAgentHost(host, transport, studioBridge.locateCliExePath(), st.url || 'http://127.0.0.1:47921/mcp')
   })
 
   ipcMain.handle('studio:pickFile', async (_evt, opts?: { title?: string; filters?: Array<{ name: string; extensions: string[] }> }) => {

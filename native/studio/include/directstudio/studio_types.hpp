@@ -72,11 +72,22 @@ struct ShotTake {
     double wall_sec = 0.0;
     double peak_vram_gib = 0.0;
     bool has_audio = false;
+    std::string input_fingerprint;
     std::string engine_summary;
     std::string created_at;
     nlohmann::json extra_fields = nlohmann::json::object();
 
     bool operator==(const ShotTake&) const = default;
+};
+
+struct ShotCutToNext {
+    std::string kind;       // "" | "action" | "reaction"
+    std::string lead_out;   // visible end beat before the cut (<= 24 words)
+    std::string next_frame; // opening composition / pose of the next shot (<= 24 words)
+    std::string match;      // shared visual anchor across the cut (<= 24 words)
+
+    bool empty() const { return kind.empty(); }
+    bool operator==(const ShotCutToNext&) const = default;
 };
 
 struct StudioShot {
@@ -110,6 +121,8 @@ struct StudioShot {
     std::vector<std::string> dials;
     std::vector<ShotTake> takes;
     std::optional<std::string> active_take_id;
+    std::string scene_tag;
+    ShotCutToNext cut_to_next;
     std::string notes;
     // Extended image generation fields (Image Studio)
     std::string image_model = "ideogram_4_6";

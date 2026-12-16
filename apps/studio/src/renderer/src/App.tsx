@@ -6,17 +6,21 @@ import {
   FALLBACK_IMAGE_MODELS,
   IMAGE_ASPECT_RATIOS,
   IMAGE_RESOLUTION_TIERS,
+  STUDIO_TEMPLATES,
   resolveImageDimensions,
+  type AgentHostStatus,
   type AssetKind,
   type ImageAspectRatio,
   type ImageModelId,
   type ImageResolutionTier,
   type LivePreviewState,
   type McpStatus,
+  type ProjectAuditReport,
   type QualityTier,
   type RenderJob,
   type StudioAsset,
   type StudioStateSnapshot,
+  type StudioTemplateInfo,
   type TelaHardwareStatus,
   type UpscalerEngineId,
   type WorkspaceMode
@@ -42,6 +46,10 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null)
 
   const [mcpModalConfigs, setMcpModalConfigs] = useState<Record<string, string> | null>(null)
+  const [agentHosts, setAgentHosts] = useState<AgentHostStatus[]>([])
+  const [showTemplatesModal, setShowTemplatesModal] = useState(false)
+  const [auditReport, setAuditReport] = useState<ProjectAuditReport | null>(null)
+  const [continuityStripPath, setContinuityStripPath] = useState('')
   const [showTelaModal, setShowTelaModal] = useState(false)
   const [showGenModal, setShowGenModal] = useState(false)
   const [showAboutModal, setShowAboutModal] = useState(false)
@@ -136,9 +144,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (mcpModalConfigs || showTelaModal || showGenModal || showAboutModal || kittyModalData) {
+        if (mcpModalConfigs || showTemplatesModal || auditReport || showTelaModal || showGenModal || showAboutModal || kittyModalData) {
           e.preventDefault()
           setMcpModalConfigs(null)
+          setShowTemplatesModal(false)
+          setAuditReport(null)
           setShowTelaModal(false)
           setShowGenModal(false)
           setShowAboutModal(false)
@@ -157,7 +167,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [runAction, mcpModalConfigs, showTelaModal, showGenModal, showAboutModal, kittyModalData])
+  }, [runAction, mcpModalConfigs, showTemplatesModal, auditReport, showTelaModal, showGenModal, showAboutModal, kittyModalData])
 
   const handleInspectKitty = async (args: { assetId?: string; shotId?: string; path?: string; title: string }) => {
     const r = await runAction<{
@@ -202,8 +212,8 @@ export const App: React.FC = () => {
 
   const handleOpenProject = async () => {
     const p = await window.directStudio.pickFile({
-      title: '打开 DirectStudio 工程',
-      filters: [{ name: 'DirectStudio Project', extensions: ['dstudio', 'json'] }]
+      title: '打开 DirectStudio 工程或便携包 (.dstudio / .dstudio.zip)',
+      filters: [{ name: 'DirectStudio Project & Bundle', extensions: ['dstudio', 'zip', 'json'] }]
     })
     if (p) await runAction('open_studio_project', { path: p }, `已打开工程: ${p}`)
   }
@@ -218,6 +228,25 @@ export const App: React.FC = () => {
       }) || undefined
     }
     if (target) await runAction('save_studio_project', { path: target }, `已保存: ${target}`)
+  }
+
+  const handleExportBundle = async () => {
+    const target = await window.directStudio.saveFile({
+      title: '导出自包含便携工程包 (.dstudio.zip)',
+      defaultPath: `${(project?.name || 'directstudio_project').replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.dstudio.zip`,
+      filters: [{ name: 'DirectStudio Portable Bundle', extensions: ['zip'] }]
+    })
+    if (target) {
+      await runAction('save_studio_project', { path: target, bundle: true, includeTakes: true }, `已导出便携工程包: ${target}`)
+    }
+  }
+
+  const handleRunAudit = async (tier: QualityTier = 'draft') => {
+    const r = await runAction<ProjectAuditReport>('lint_h3_prompt', { scope: 'project', tier }, undefined, false)
+    if (r) {
+      setContinuityStripPath('')
+      setAuditReport(r)
+    }
   }
 
   const handleImportAsset = async (kind: AssetKind) => {
@@ -319,13 +348,19 @@ export const App: React.FC = () => {
         mcpStatus={mcpStatus}
         onChangeWorkspaceMode={(m) => setWorkspaceMode(m)}
         onNewProject={() => void runAction('new_studio_project', { name: '新建自媒体制片' }, '已新建工程')}
+        onOpenTemplatesModal={() => setShowTemplatesModal(true)}
         onOpenProject={() => void handleOpenProject()}
         onSaveProject={() => void handleSaveProject()}
+        onExportBundle={() => void handleExportBundle()}
         onUndo={() => void runAction('history', { action: 'undo' }, undefined, false)}
         onRedo={() => void runAction('history', { action: 'redo' }, undefined, false)}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onOpenMcpModal={async () => {
-          const cfgs = await window.directStudio.getAgentConfigs()
+          const [cfgs, hosts] = await Promise.all([
+            window.directStudio.getAgentConfigs(),
+            window.directStudio.detectAgentHosts().catch(() => [])
+          ])
+          setAgentHosts(hosts)
           setMcpModalConfigs(cfgs)
         }}
         onOpenTelaModal={() => {
@@ -556,7 +591,8 @@ export const App: React.FC = () => {
               order.splice(idx + delta, 0, item)
               await runAction('reorder_shots', { orderedShotIds: order })
             }}
-            onBatchDraft={() => void runAction('batch_render_shots', { tier: 'draft', wait: false }, '已全部加入 Draft 队列', false)}
+            onOpenAuditModal={() => void handleRunAudit('draft')}
+            onBatchDraft={() => void runAction('batch_render_shots', { tier: 'draft', reuseUnchanged: true, wait: false }, '已智能入队 Draft 队列（跳过未改动）', false)}
             onExportRoughCut={async () => {
               const r = await runAction<{ outputPath: string; durationSec: number; avDriftMs: number }>('export_rough_cut', {})
               if (r) notify(`48kHz 粗剪拼装完成 (${r.durationSec.toFixed(2)}s, Drift=${r.avDriftMs}ms): ${r.outputPath}`)
@@ -574,6 +610,42 @@ export const App: React.FC = () => {
               <button className="btn btn-xs" onClick={() => setMcpModalConfigs(null)}>关闭</button>
             </div>
             <div className="modal-body">
+              {agentHosts.length > 0 && (
+                <div style={{ marginBottom: 14, padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
+                  <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 12 }}>🤖 一键自动写入本地 Coding Agent MCP 配置（支持 5 项标准 MCP Resources）</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    {agentHosts.map((h) => (
+                      <div key={h.host} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 11, fontWeight: 700 }}>{h.label}</div>
+                          <div style={{ fontSize: 10, color: h.configured ? 'var(--green)' : 'var(--text-2)' }}>
+                            {h.configured ? `✓ 已接入 (${h.transportMode})` : h.detected ? '已检测到宿主目录' : '未配置'}
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-xs btn-accent"
+                          data-testid={`btn-setup-host-${h.host}`}
+                          onClick={async () => {
+                            const res = await window.directStudio.setupAgentHost(h.host, 'stdio')
+                            if (res.ok) {
+                              notify(`已为 ${res.label} 写入 DirectStudio MCP (${res.transport})`)
+                              setAgentHosts(await window.directStudio.detectAgentHosts())
+                            } else {
+                              notify(res.error || `写入 ${h.label} 配置失败`, true)
+                            }
+                          }}
+                        >
+                          一键接入
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: 8, fontSize: 10.5, color: 'var(--text-2)' }}>
+                    内置 MCP Resources：<code>directstudio://skills/director</code> · <code>short-drama</code> · <code>motion2va</code> · <code>upscaler</code> · <code>project/current/state</code>
+                  </div>
+                </div>
+              )}
+
               {Object.entries(mcpModalConfigs).map(([label, jsonTxt]) => (
                 <div key={label} style={{ marginBottom: 14 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -591,6 +663,151 @@ export const App: React.FC = () => {
                   <pre className="code-block">{jsonTxt}</pre>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showTemplatesModal && (
+        <div className="modal-backdrop" onClick={() => setShowTemplatesModal(false)}>
+          <div className="modal-card" data-testid="modal-templates" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">📚 开箱剧种与工作流模板（一键创建本地 Tela 工程）</span>
+              <button className="btn btn-xs" onClick={() => setShowTemplatesModal(false)}>关闭</button>
+            </div>
+            <div className="modal-body">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                {(state?.availableTemplates || STUDIO_TEMPLATES).map((tpl: StudioTemplateInfo) => (
+                  <div key={tpl.id} style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <b style={{ fontSize: 12 }}>{tpl.name}</b>
+                      <span className="status-pill" style={{ fontSize: 10, padding: '1px 6px' }}>{tpl.aspectRatio} · {tpl.resolution}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-1)', lineHeight: 1.5 }}>{tpl.description}</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: 4 }}>
+                      <span style={{ fontSize: 10, color: 'var(--text-2)' }}>{tpl.shotCount} 镜 · {tpl.tags.join(' / ')}</span>
+                      <button
+                        className="btn btn-xs btn-accent"
+                        data-testid={`btn-use-template-${tpl.id}`}
+                        disabled={busy}
+                        onClick={async () => {
+                          setShowTemplatesModal(false)
+                          await runAction('new_studio_project', { templateId: tpl.id }, `已从模板创建: ${tpl.name}`)
+                        }}
+                      >
+                        立即套用 →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {auditReport && (
+        <div className="modal-backdrop" onClick={() => setAuditReport(null)}>
+          <div className="modal-card" data-testid="modal-preflight-audit" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">🛡 发射前 5 维巡检与 SHA-256 增量复用报告</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button className="btn btn-xs" onClick={() => void handleRunAudit('draft')}>重新巡检</button>
+                <button className="btn btn-xs" onClick={() => setAuditReport(null)}>关闭</button>
+              </div>
+            </div>
+            <div className="modal-body">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                <span className="status-pill">总镜头：{auditReport.totalShots} · 总时长：{auditReport.totalDurationSec.toFixed(2)}s</span>
+                <span className="status-pill" style={{ color: 'var(--green)' }}>可增量复用：{auditReport.reusableShots}</span>
+                <span className="status-pill">待渲染就绪：{auditReport.readyShots}</span>
+                <span className="status-pill" style={{ color: auditReport.warningShots > 0 ? 'var(--amber)' : 'var(--text-2)' }}>警告：{auditReport.warningShots}</span>
+                <span className="status-pill" style={{ color: auditReport.blockedShots > 0 ? 'var(--red)' : 'var(--green)' }}>阻塞：{auditReport.blockedShots}</span>
+              </div>
+
+              {auditReport.projectIssues.length > 0 && (
+                <div className="lint-box" style={{ marginBottom: 10 }}>
+                  {auditReport.projectIssues.map((iss, idx) => (
+                    <div key={idx}>• [{iss.code}] {iss.message} — {iss.suggestion}</div>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto', marginBottom: 12 }}>
+                {auditReport.shots.map((row) => {
+                  const statusColor = row.status === 'blocked'
+                    ? 'var(--red)'
+                    : row.status === 'warning'
+                      ? 'var(--amber)'
+                      : row.status === 'reuse'
+                        ? 'var(--green)'
+                        : 'var(--text-1)'
+                  const statusLabel = row.status === 'blocked'
+                    ? '阻塞'
+                    : row.status === 'warning'
+                      ? '告警'
+                      : row.status === 'reuse'
+                        ? '可复用 Take'
+                        : '就绪'
+                  return (
+                    <div key={row.shotId} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+                        <span><b>{row.shotCode}</b> · {row.title} ({row.mode}) · {row.durationSec.toFixed(2)}s</span>
+                        <span style={{ color: statusColor, fontWeight: 700 }}>{statusLabel} · #{row.inputFingerprint.slice(0, 8)}</span>
+                      </div>
+                      {row.issues.map((iss, j) => (
+                        <div key={j} style={{ fontSize: 10.5, color: iss.severity === 'error' ? 'var(--red)' : 'var(--amber)', marginTop: 3 }}>
+                          [{iss.code}] {iss.message}（{iss.suggestion}）
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {continuityStripPath && (
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 11, color: 'var(--text-1)', marginBottom: 4 }}>🎞 跨镜连戏对比条：{continuityStripPath}</div>
+                  <img
+                    src={window.directStudio.mediaUrl(continuityStripPath)}
+                    alt="Continuity Strip"
+                    style={{ width: '100%', maxHeight: 160, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--border)' }}
+                  />
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <button
+                  className="btn btn-xs"
+                  data-testid="btn-continuity-strip"
+                  disabled={busy}
+                  onClick={async () => {
+                    const r = await runAction<{ outputPath: string; frameCount: number }>('get_shot_contact_sheet', { mode: 'continuity_strip' })
+                    if (r?.outputPath) {
+                      setContinuityStripPath(r.outputPath)
+                      notify(`已生成 ${r.frameCount} 镜连戏对比条`)
+                    }
+                  }}
+                >
+                  🎞 生成连戏对比条
+                </button>
+                <button
+                  className="btn btn-accent"
+                  data-testid="btn-audit-smart-batch"
+                  disabled={busy || !auditReport.ok}
+                  onClick={async () => {
+                    setAuditReport(null)
+                    const r = await runAction<{ queuedCount: number; reusedCount: number }>('batch_render_shots', {
+                      tier: 'draft',
+                      reuseUnchanged: true,
+                      wait: false
+                    })
+                    if (r) notify(`智能入队完成：新建渲染 ${r.queuedCount} 镜，复用已验证 Take ${r.reusedCount} 镜`)
+                  }}
+                >
+                  ⚡ 智能批量渲染（跳过 {auditReport.reusableShots} 个未改动镜头）
+                </button>
+              </div>
             </div>
           </div>
         </div>

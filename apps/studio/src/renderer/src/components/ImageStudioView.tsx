@@ -2,6 +2,7 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { appendPresetSnippet } from '@shared/directorPresets'
 import {
   FALLBACK_IMAGE_MODELS,
   IMAGE_ASPECT_RATIOS,
@@ -21,6 +22,7 @@ import {
   type TelaHardwareStatus,
   type UpscalerEngineId
 } from '@shared/studioTypes'
+import { DirectorPresetDrawer } from './DirectorPresetDrawer'
 
 interface ImageStudioViewProps {
   assets: StudioAsset[]
@@ -923,6 +925,12 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
                       {p.label}
                     </button>
                   ))}
+            </div>
+            <div style={{ marginTop: 6 }}>
+              <DirectorPresetDrawer
+                testIdPrefix="img-director-presets"
+                onApplySnippet={(snip) => setPrompt((prev) => appendPresetSnippet(prev, snip))}
+              />
             </div>
           </div>
 

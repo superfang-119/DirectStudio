@@ -4,8 +4,11 @@
 #include "directstudio/studio_mcp_engine.hpp"
 #include "directstudio/kitty_preview.hpp"
 #include "directstudio/prompt_compiler.hpp"
+#include "directstudio/studio_audit.hpp"
+#include "directstudio/studio_templates.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <stdexcept>
 
@@ -120,7 +123,10 @@ StudioMcpEngine::DispatchResult StudioMcpEngine::handle_jsonrpc(const nlohmann::
             {"id", id},
             {"result", {
                 {"protocolVersion", "2025-03-26"},
-                {"capabilities", {{"tools", nlohmann::json::object()}}},
+                {"capabilities", {
+                    {"tools", nlohmann::json::object()},
+                    {"resources", {{"subscribe", false}, {"listChanged", false}}}
+                }},
                 {"serverInfo", {{"name", "directstudio"}, {"version", "1.0.0"}}},
                 {"instructions", instructions()}
             }}
@@ -130,6 +136,44 @@ StudioMcpEngine::DispatchResult StudioMcpEngine::handle_jsonrpc(const nlohmann::
 
     if (method == "ping") {
         res.response = {{"jsonrpc", "2.0"}, {"id", id}, {"result", nlohmann::json::object()}};
+        return res;
+    }
+
+    if (method == "resources/list") {
+        res.response = {
+            {"jsonrpc", "2.0"},
+            {"id", id},
+            {"result", {{"resources", all_resource_descriptors()}}}
+        };
+        return res;
+    }
+
+    if (method == "resources/read") {
+        const std::string uri = (req.contains("params") && req.at("params").is_object())
+            ? req.at("params").value("uri", "")
+            : std::string();
+        if (uri.empty()) {
+            res.response = {
+                {"jsonrpc", "2.0"},
+                {"id", id},
+                {"error", {{"code", -32602}, {"message", "Missing uri in resources/read params"}}}
+            };
+            return res;
+        }
+        const nlohmann::json contents = read_resource(uri);
+        if (contents.is_null()) {
+            res.response = {
+                {"jsonrpc", "2.0"},
+                {"id", id},
+                {"error", {{"code", -32002}, {"message", "Resource not found: " + uri}}}
+            };
+            return res;
+        }
+        res.response = {
+            {"jsonrpc", "2.0"},
+            {"id", id},
+            {"result", {{"contents", nlohmann::json::array({contents})}}}
+        };
         return res;
     }
 
@@ -205,6 +249,8 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             else if (j.status == JobStatus::Failed) ++failed;
         }
         const auto& tcfg = model_.project().tela_config;
+        nlohmann::json tpl_arr = nlohmann::json::array();
+        for (const auto& tp : list_studio_templates()) tpl_arr.push_back(to_json(tp));
         return tool_ok({
             {"workspaceDir", workspace_dir_},
             {"projectFilePath", model_.project_file_path()},
@@ -212,6 +258,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             {"canRedo", model_.can_redo()},
             {"undoDepth", model_.undo_depth()},
             {"uiState", ui_state_},
+            {"availableTemplates", tpl_arr},
             {"previewConfig", {
                 {"previewMode", tcfg.preview_mode},
                 {"previewProto", tcfg.preview_proto},
@@ -230,7 +277,18 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             std::error_code ec;
             fs::create_directories(directcut::utf8_to_path(workspace_dir_), ec);
         }
-        StudioProject p = StudioProject::make_default(args.value("name", "Untitled DirectStudio"));
+        const std::string tpl_id = args.value("templateId", "");
+        const std::string req_name = args.value("name", "");
+        StudioProject p;
+        if (!tpl_id.empty()) {
+            auto tpl_proj = instantiate_studio_template(tpl_id, req_name);
+            if (!tpl_proj.has_value()) {
+                return tool_error("Unknown templateId: " + tpl_id);
+            }
+            p = std::move(*tpl_proj);
+        } else {
+            p = StudioProject::make_default(req_name.empty() ? "Untitled DirectStudio" : req_name);
+        }
         if (args.contains("width") && args.at("width").is_number_integer()) p.target_width = args.at("width").get<int>();
         if (args.contains("height") && args.at("height").is_number_integer()) p.target_height = args.at("height").get<int>();
         if (args.contains("fps") && args.at("fps").is_number()) p.target_fps = args.at("fps").get<double>();
@@ -246,6 +304,8 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             {"ok", true},
             {"projectId", p.id},
             {"name", p.name},
+            {"templateId", tpl_id},
+            {"shotCount", p.shots.size()},
             {"projectPath", path},
             {"workspaceDir", workspace_dir_}
         });
@@ -254,6 +314,38 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
     if (name == "open_studio_project") {
         const std::string path = args.value("path", "");
         if (path.empty()) return tool_error("open_studio_project requires 'path'");
+        std::string low = path;
+        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool is_zip = (low.size() >= 4 && low.compare(low.size() - 4, 4, ".zip") == 0);
+        if (is_zip) {
+            std::string ex_dir;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                const std::string req_ex = args.value("extractDir", "");
+                ex_dir = req_ex.empty()
+                    ? resolve_work_path("imported_" + directcut::generate_uuid().substr(0, 8), "imports")
+                    : resolve_work_path(req_ex, "imports");
+            }
+            StudioProject loaded;
+            std::string dstudio_path;
+            std::string err;
+            if (!import_portable_studio_zip(path, ex_dir, loaded, dstudio_path, err)) {
+                return tool_error("Failed to import .dstudio.zip: " + err);
+            }
+            std::lock_guard<std::mutex> lk(mu_);
+            model_.reset(loaded, dstudio_path);
+            runtime_.set_config(model_.project().tela_config);
+            return tool_ok({
+                {"ok", true},
+                {"importedFromZip", true},
+                {"zipPath", path},
+                {"extractedDir", ex_dir},
+                {"path", dstudio_path},
+                {"name", loaded.name},
+                {"assetCount", loaded.assets.size()},
+                {"shotCount", loaded.shots.size()}
+            });
+        }
         StudioProject loaded = load_studio_file(path);
         std::lock_guard<std::mutex> lk(mu_);
         model_.reset(loaded, path);
@@ -270,6 +362,23 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
     if (name == "save_studio_project") {
         std::lock_guard<std::mutex> lk(mu_);
         std::string path = args.value("path", "");
+        const bool req_bundle = args.value("bundle", false);
+        const bool include_takes = args.value("includeTakes", true);
+        std::string low = path;
+        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool is_zip = req_bundle || (low.size() >= 4 && low.compare(low.size() - 4, 4, ".zip") == 0);
+        if (is_zip) {
+            if (path.empty()) {
+                path = resolve_work_path("project.dstudio.zip", "");
+            } else if (low.size() < 4 || low.compare(low.size() - 4, 4, ".zip") != 0) {
+                path += ".zip";
+            }
+            std::string err;
+            if (!export_portable_studio_zip(model_.project(), path, include_takes, err)) {
+                return tool_error("Failed to export portable .dstudio.zip: " + err);
+            }
+            return tool_ok({{"ok", true}, {"bundledZip", true}, {"includeTakes", include_takes}, {"path", path}});
+        }
         if (path.empty()) path = model_.project_file_path();
         if (path.empty()) {
             path = resolve_work_path("project.dstudio", "");
@@ -423,6 +532,19 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
         }
         if (args.contains("refCacheDna") && args.at("refCacheDna").is_boolean()) {
             s.ref_cache_dna = args.at("refCacheDna").get<bool>();
+        }
+        if (args.contains("sceneTag") && args.at("sceneTag").is_string()) {
+            s.scene_tag = args.at("sceneTag").get<std::string>();
+        }
+        if (args.contains("cutToNext") && args.at("cutToNext").is_object()) {
+            const auto& c = args.at("cutToNext");
+            const std::string k = c.value("kind", "");
+            if (k == "action" || k == "reaction") {
+                s.cut_to_next.kind = k;
+                s.cut_to_next.lead_out = c.value("leadOut", "");
+                s.cut_to_next.next_frame = c.value("nextFrame", "");
+                s.cut_to_next.match = c.value("match", "");
+            }
         }
         const int idx = args.value("insertIndex", -1);
         std::lock_guard<std::mutex> lk(mu_);

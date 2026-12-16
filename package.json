@@ -20,6 +20,8 @@
     "test:unit": "pnpm --filter @directcut/studio test:unit",
     "build": "pnpm --filter @directcut/studio build",
     "icon": "node scripts/make-studio-icon.mjs",
+    "setup:mcp": "node scripts/setup-mcp.mjs",
+    "mcp:check": "node scripts/check-mcp.mjs",
     "test:mcp": "node scripts/studio-mcp-e2e-selftest.mjs",
     "test:ui": "node scripts/studio-ui-e2e-selftest.mjs",
     "release:dry-run": "node scripts/studio-release.mjs --dry-run",

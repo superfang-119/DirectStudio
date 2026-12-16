@@ -1095,6 +1095,53 @@ async function runSuite(cdp, workspaceDir) {
     `t2va=${t2vaOk} i2va=${i2vaOk} ref2va=${ref2vaOk} motion2va=${motionMounted} cn=${cnControlsOk} vid768=${vid768_916?.w}x${vid768_916?.h} swap=${vidSwapped?.w}x${vidSwapped?.h} dur5s=${vidDur5s}f`
   )
 
+  // 16 (before final console error sweep). OpenDesign Phase 1+2: 6-dim presets, cutToNext continuity, 5-dim preflight audit modal, and 6-template instantiation
+  await clickSelector('[data-testid="director-presets-toggle"]')
+  const presetCardVisible = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="director-presets-card-char-detective-coat"]'))`), '6-dim preset card visible')
+  await clickSelector('[data-testid="director-presets-card-char-detective-coat"]')
+  const promptAppendedOk = await waitFor(() => evalJson(`(() => {
+    const val = document.querySelector('[data-testid="inspector-prompt"]')?.value || '';
+    return val.includes('tailored charcoal coat') ? true : null;
+  })()`), 'preset snippet appended to prompt')
+
+  await clickSelector('[data-testid="shot-continuity-toggle"]')
+  await replaceInputText('[data-testid="shot-scene-tag"]', 'SC_E2E')
+  await evalJson(`(() => {
+    const sel = document.querySelector('[data-testid="shot-cut-kind"]');
+    if (!sel) return;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, 'action');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  const continuityFieldsVisible = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="shot-cut-leadout"]') && document.querySelector('[data-testid="shot-cut-nextframe"]') && document.querySelector('[data-testid="shot-cut-match"]'))`), 'continuity fields mounted')
+
+  await clickSelector('[data-testid="btn-preflight-audit"]')
+  const auditModalOk = await waitFor(() => evalJson(`(() => {
+    const m = document.querySelector('[data-testid="modal-preflight-audit"]');
+    if (!m) return null;
+    const t = m.textContent || '';
+    return t.includes('发射前 5 维巡检') && t.includes('可增量复用') ? true : null;
+  })()`), 'preflight audit modal visible')
+  await captureWindowPng('10_preflight_audit_modal.png')
+  await pressKey({ key: 'Escape', code: 'Escape', keyCode: 27 })
+  await waitFor(() => evalJson(`!document.querySelector('[data-testid="modal-preflight-audit"]')`), 'audit modal esc closed')
+
+  await clickSelector('[data-testid="btn-templates"]')
+  const templatesModalOk = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="modal-templates"]') && document.querySelector('[data-testid="btn-use-template-tpl_short_drama_9x16"]'))`), 'templates modal 6 templates visible')
+  await clickSelector('[data-testid="btn-use-template-tpl_short_drama_9x16"]')
+  const templateAppliedOk = await waitFor(() => evalJson(`(() => {
+    const body = document.body.textContent || '';
+    const cards = document.querySelectorAll('.shot-card').length;
+    return (!document.querySelector('[data-testid="modal-templates"]') && cards === 3 && body.includes('天台来电')) ? cards : null;
+  })()`), 'short drama template instantiated with 3 shots')
+  await captureWindowPng('11_template_instantiated_dark.png')
+
+  assertCheck(
+    'STUDIO_UI.16_opendesign_phase12_presets_continuity_audit_templates',
+    Boolean(presetCardVisible && promptAppendedOk && continuityFieldsVisible && auditModalOk && templatesModalOk && templateAppliedOk === 3),
+    `presets=${presetCardVisible && promptAppendedOk} continuity=${continuityFieldsVisible} audit=${auditModalOk} templateShots=${templateAppliedOk}`
+  )
+
   // 15. Zero Console Errors & Zero Uncaught Exceptions
   const zeroErr = consoleErrors.length === 0 && uncaughtExceptions.length === 0
   if (!zeroErr) {

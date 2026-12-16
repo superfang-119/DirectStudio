@@ -5,6 +5,8 @@ add_library(directstudio_core_lib STATIC
     src/studio_types.cpp
     src/studio_model.cpp
     src/prompt_compiler.cpp
+    src/studio_audit.cpp
+    src/studio_templates.cpp
     src/kitty_preview.cpp
     src/tela_runtime.cpp
     src/directcut_bridge.cpp

@@ -111,8 +111,16 @@ export interface ShotTake {
   wallSec: number
   peakVramGib: number
   hasAudio: boolean
+  inputFingerprint?: string
   engineSummary: string
   createdAt: string
+}
+
+export interface ShotCutToNext {
+  kind: 'action' | 'reaction' | ''
+  leadOut: string
+  nextFrame: string
+  match: string
 }
 
 export interface StudioShot {
@@ -147,6 +155,8 @@ export interface StudioShot {
   dials: string[]
   takes: ShotTake[]
   activeTakeId?: string
+  sceneTag?: string
+  cutToNext?: ShotCutToNext
   notes: string
 }
 
@@ -187,6 +197,134 @@ export interface LivePreviewState {
   frameDataUrl: string
 }
 
+export interface StudioTemplateInfo {
+  id: string
+  name: string
+  category: string
+  aspectRatio: string
+  resolution: string
+  shotCount: number
+  description: string
+  tags: string[]
+}
+
+export interface AuditIssue {
+  severity: 'error' | 'warning'
+  code: string
+  shotId: string
+  shotCode: string
+  message: string
+  suggestion: string
+}
+
+export interface ShotAuditRow {
+  shotId: string
+  shotCode: string
+  title: string
+  mode: string
+  status: 'reuse' | 'ready' | 'warning' | 'blocked'
+  inputFingerprint: string
+  reusableTakeId: string
+  durationSec: number
+  issues: AuditIssue[]
+}
+
+export interface ProjectAuditReport {
+  ok: boolean
+  tier: string
+  totalShots: number
+  reusableShots: number
+  readyShots: number
+  warningShots: number
+  blockedShots: number
+  totalDurationSec: number
+  aspectRatios: string[]
+  projectIssues: AuditIssue[]
+  shots: ShotAuditRow[]
+}
+
+export interface AgentHostStatus {
+  host: string
+  label: string
+  configPath: string
+  detected: boolean
+  configExists: boolean
+  configured: boolean
+  transportMode: string
+}
+
+export interface AgentHostSetupResult {
+  ok: boolean
+  host: string
+  label: string
+  transport: string
+  configPath: string
+  error?: string
+}
+
+export const STUDIO_TEMPLATES: StudioTemplateInfo[] = [
+  {
+    id: 'tpl_short_drama_9x16',
+    name: '9:16 都市悬疑竖屏短剧 (3镜连戏)',
+    category: 'short-drama',
+    aspectRatio: '9:16',
+    resolution: '544p',
+    shotCount: 3,
+    description: '开篇 3 秒钩子 + 同场正反打 action/reaction 连戏，适配竖屏短剧流快速验证。',
+    tags: ['9:16 竖屏', '连戏', '短剧钩子']
+  },
+  {
+    id: 'tpl_comic_16x9',
+    name: '16:9 国风动画漫剧模板 (3镜)',
+    category: 'comic-drama',
+    aspectRatio: '16:9',
+    resolution: '544p',
+    shotCount: 3,
+    description: '锐利工笔墨线 + 明亮日照长街与剑气动态，适合横屏国风动画漫剧。',
+    tags: ['16:9 横屏', '漫剧', '国风']
+  },
+  {
+    id: 'tpl_mv_stage',
+    name: '16:9 音乐舞台 MV 快切模板 (3镜)',
+    category: 'music-mv',
+    aspectRatio: '16:9',
+    resolution: '768p',
+    shotCount: 3,
+    description: '低饱和莫兰迪舞台配独立 5000K 追光、反应切镜不断律动，1.5–3s 快切节奏。',
+    tags: ['MV 舞台', '快切', '768p']
+  },
+  {
+    id: 'tpl_product_tvc',
+    name: '9:16 商业产品广告模板 (3镜)',
+    category: 'commercial',
+    aspectRatio: '9:16',
+    resolution: '768p',
+    shotCount: 3,
+    description: '清透日光棚拍开箱特写 + 手持产品口播节奏 + 质感收尾定格。',
+    tags: ['TVC 广告', '手持特写', '清透日光']
+  },
+  {
+    id: 'tpl_motion2va_dance',
+    name: '9:16 动作参考驱动 (Motion2VA) 模板',
+    category: 'motion-ref',
+    aspectRatio: '9:16',
+    resolution: '544p',
+    shotCount: 2,
+    description: 'OmniRef 0.25mp 与 Fun ControlNet 骨骼双路线动作复刻模板，可直接绑定参考舞蹈视频。',
+    tags: ['Motion2VA', '动作复刻', 'ControlNet']
+  },
+  {
+    id: 'tpl_ab_compare',
+    name: '16:9 双规格对比评测模板 (2镜)',
+    category: 'ab-test',
+    aspectRatio: '16:9',
+    resolution: '544p',
+    shotCount: 2,
+    description: '同一叙事提示词对比 T2VA 与 Ref2VA / 480p 与 768p 视觉与帧率表现。',
+    tags: ['A/B 对比', '评测', '16:9']
+  }
+]
+
 export interface StudioStateSnapshot {
   workspaceDir: string
   projectFilePath: string
@@ -194,6 +332,7 @@ export interface StudioStateSnapshot {
   canRedo: boolean
   undoDepth: number
   uiState: StudioUiState
+  availableTemplates?: StudioTemplateInfo[]
   previewConfig?: PreviewConfig
   jobSummary: { running: number; queued: number; completed: number; failed: number }
   project: StudioProject

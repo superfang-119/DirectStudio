@@ -2,6 +2,7 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 #include "directstudio/prompt_compiler.hpp"
+#include "directstudio/studio_audit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -664,7 +665,9 @@ std::vector<std::string> build_tela_render_args(
     const TelaConfig& cfg,
     const std::string& output_path,
     const std::vector<StudioAsset>& assets,
-    const std::string& vram_budget_override) {
+    const std::string& vram_budget_override,
+    const StudioShot* prev_shot,
+    const StudioShot* next_shot) {
     std::vector<std::string> args;
     const std::string budget = !vram_budget_override.empty() ? vram_budget_override : cfg.vram_budget;
 
@@ -982,13 +985,14 @@ std::vector<std::string> build_tela_render_args(
         if (!d.empty()) args.insert(args.end(), {"--dial", d});
     }
 
+    const std::string compiled_prompt = compile_shot_prompt_with_continuity(shot, prev_shot, next_shot);
     const std::string pmode = (cfg.preview_mode == "off" || cfg.preview_mode == "auto" || cfg.preview_mode == "on")
         ? cfg.preview_mode : std::string("on");
     args.insert(args.end(), {
         "--size", std::to_string(gen_w) + "x" + std::to_string(gen_h),
         "--frames", std::to_string(frames),
         "--seed", std::to_string(shot.seed),
-        "--prompt", shot.prompt,
+        "--prompt", compiled_prompt,
         "--preview", pmode
     });
     if (pmode != "off" && std::abs(cfg.preview_scale - 1.0) > 0.01) {

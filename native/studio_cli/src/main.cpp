@@ -6,6 +6,7 @@
 #include <chrono>
 #include <csignal>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -28,6 +29,8 @@
 #include "directstudio/directcut_bridge.hpp"
 #include "directstudio/kitty_preview.hpp"
 #include "directstudio/prompt_compiler.hpp"
+#include "directstudio/studio_audit.hpp"
+#include "directstudio/studio_templates.hpp"
 #include "directstudio/studio_mcp_engine.hpp"
 #include "directstudio/studio_model.hpp"
 #include "directstudio/studio_types.hpp"
@@ -539,6 +542,155 @@ int run_selftest_cmd() {
             srv.stop();
         }
         tr.check("mcp.http_dns_rebinding_403", started && guard_ok);
+    }
+
+    // 9. SHA-256 input fingerprint reuse, cascade invalidation, 5-dim pre-flight audit & continuity compiler
+    {
+        const std::string fp_file = directcut::path_to_utf8(tmp_dir / "hero_ref.png");
+        const std::string take_file = directcut::path_to_utf8(tmp_dir / "shot1_draft.mp4");
+        {
+            std::ofstream f1(directcut::utf8_to_path(fp_file), std::ios::binary);
+            f1 << "PNG_PIXEL_DATA_V1";
+            std::ofstream f2(directcut::utf8_to_path(take_file), std::ios::binary);
+            f2 << "MP4_MOCK_STREAM_BYTES";
+        }
+        StudioAsset hero;
+        hero.id = "asset_hero";
+        hero.kind = AssetKind::Character;
+        hero.name = "Hero";
+        hero.file_path = fp_file;
+
+        StudioShot s1;
+        s1.id = "sh1";
+        s1.code = "S01";
+        s1.mode = ShotMode::I2VA;
+        s1.first_frame_asset_id = hero.id;
+        s1.scene_tag = "SC01";
+        s1.prompt = "Sunlit courtyard portrait, gentle turn.";
+        s1.cut_to_next = {"action", "Turns head toward wooden gate", "Close-up entering gate", "charcoal coat collar"};
+
+        StudioShot s2;
+        s2.id = "sh2";
+        s2.code = "S02";
+        s2.mode = ShotMode::T2VA;
+        s2.scene_tag = "SC01";
+        s2.prompt = "Stepping across courtyard threshold.";
+
+        const std::vector<StudioAsset> assets = {hero};
+        const std::string fp1_a = compute_shot_input_fingerprint(s1, QualityTier::Draft, assets, nullptr, &s2);
+        const std::string fp2_a = compute_shot_input_fingerprint(s2, QualityTier::Draft, assets, &s1, nullptr);
+
+        ShotTake tk1;
+        tk1.id = "tk_s1";
+        tk1.tier = QualityTier::Draft;
+        tk1.output_path = take_file;
+        tk1.input_fingerprint = fp1_a;
+        s1.takes.push_back(tk1);
+        s1.active_take_id = tk1.id;
+
+        const bool hit_initial = (find_reusable_take(s1, QualityTier::Draft, fp1_a) != nullptr);
+        {
+            std::ofstream f1(directcut::utf8_to_path(fp_file), std::ios::binary);
+            f1 << "PNG_PIXEL_DATA_V2_MODIFIED";
+        }
+        const std::string fp1_b = compute_shot_input_fingerprint(s1, QualityTier::Draft, assets, nullptr, &s2);
+        const bool miss_after_file_edit = (find_reusable_take(s1, QualityTier::Draft, fp1_b) == nullptr);
+
+        s1.cut_to_next.next_frame = "Wide doorway opening as wind blows leaves";
+        const std::string fp2_b = compute_shot_input_fingerprint(s2, QualityTier::Draft, assets, &s1, nullptr);
+        const bool cascade_hit = (fp2_a != fp2_b);
+
+        tr.check("audit.sha256_and_input_fingerprint_reuse",
+                 sha256_hex("abc").rfind("ba7816bf", 0) == 0 &&
+                 hit_initial && fp1_a != fp1_b && miss_after_file_edit && cascade_hit);
+
+        // Continuity prompt compilation + 5-dimension Pre-Flight Audit
+        const std::string compiled_s1 = compile_shot_prompt_with_continuity(s1, nullptr, &s2);
+        const std::string compiled_s2 = compile_shot_prompt_with_continuity(s2, &s1, nullptr);
+        const bool continuity_ok =
+            compiled_s1.find("Before the cut: Turns head toward wooden gate.") != std::string::npos &&
+            compiled_s2.find("Opening composition: Wide doorway opening") != std::string::npos &&
+            compiled_s2.find("Continue the movement smoothly") != std::string::npos;
+
+        StudioProject ap = StudioProject::make_default("AuditProj");
+        ap.assets = {hero};
+        StudioShot bad_flf;
+        bad_flf.id = "bad1";
+        bad_flf.code = "S01";
+        bad_flf.mode = ShotMode::FL2VA;
+        bad_flf.video_aspect_ratio = "9:16";
+        bad_flf.prompt = "Sunlit alley walk with no music.";
+        bad_flf.first_frame_asset_id = hero.id; // missing last_frame
+        StudioShot other_ratio;
+        other_ratio.id = "ok2";
+        other_ratio.code = "S02";
+        other_ratio.mode = ShotMode::T2VA;
+        other_ratio.video_aspect_ratio = "16:9";
+        other_ratio.prompt = "Bright sunny street scene.";
+        ap.shots = {bad_flf, other_ratio};
+
+        const ProjectAuditReport rep = audit_studio_project(ap, QualityTier::Draft);
+        bool saw_missing_flf = false;
+        bool saw_mixed_ratio = false;
+        for (const auto& iss : rep.shots[0].issues) {
+            if (iss.code == "video_flf_missing_frames") saw_missing_flf = true;
+        }
+        for (const auto& iss : rep.project_issues) {
+            if (iss.code == "aspect_ratio_mixed") saw_mixed_ratio = true;
+        }
+        tr.check("audit.preflight_5dim_and_continuity_compiler",
+                 continuity_ok && !rep.ok && rep.blocked_shots == 1 && saw_missing_flf && saw_mixed_ratio);
+    }
+
+    // 10. MCP Resources (5 entries) & Built-in 6 Templates + Portable .dstudio.zip roundtrip
+    {
+        StudioMcpEngine engine(directcut::path_to_utf8(tmp_dir / "mcp_res_ws"));
+        const auto init_r = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 10}, {"method", "initialize"}});
+        const auto rlist = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 11}, {"method", "resources/list"}});
+        const auto rread1 = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 12}, {"method", "resources/read"}, {"params", {{"uri", "directstudio://skills/director"}}}});
+        const auto rread2 = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 13}, {"method", "resources/read"}, {"params", {{"uri", "directstudio://project/current/state"}}}});
+
+        const bool has_res_cap = init_r.response["result"]["capabilities"].contains("resources");
+        const auto& resources = rlist.response["result"]["resources"];
+        const std::string dir_txt = rread1.response["result"]["contents"][0].value("text", "");
+        const std::string state_txt = rread2.response["result"]["contents"][0].value("text", "");
+        tr.check("mcp.resources_list_and_read_5_entries",
+                 has_res_cap && resources.size() == 5 &&
+                 dir_txt.find("CFG=1.0") != std::string::npos &&
+                 state_txt.find("\"audit\"") != std::string::npos);
+
+        const auto tpls = list_studio_templates();
+        bool all_tpl_ok = (tpls.size() == 6);
+        for (const auto& info : tpls) {
+            auto inst = instantiate_studio_template(info.id);
+            if (!inst.has_value() || inst->shots.empty()) all_tpl_ok = false;
+        }
+        StudioProject zip_proj = *instantiate_studio_template("tpl_short_drama_9x16", "ZipBundleTest");
+        const std::string z_asset_file = directcut::path_to_utf8(tmp_dir / "zip_src_card.png");
+        {
+            std::ofstream zf(directcut::utf8_to_path(z_asset_file), std::ios::binary);
+            zf << "PNG_ZIP_ASSET_BYTES_12345";
+        }
+        StudioAsset za;
+        za.id = "zip_card_1";
+        za.kind = AssetKind::Character;
+        za.name = "ZipCard";
+        za.file_path = z_asset_file;
+        zip_proj.assets.push_back(za);
+
+        const std::string zip_path = directcut::path_to_utf8(tmp_dir / "portable_bundle.dstudio.zip");
+        const std::string extract_dir = directcut::path_to_utf8(tmp_dir / "portable_extracted");
+        std::string z_err;
+        const bool exp_ok = export_portable_studio_zip(zip_proj, zip_path, false, z_err);
+        StudioProject imported;
+        std::string imported_dstudio;
+        std::string imp_err;
+        const bool imp_ok = exp_ok && import_portable_studio_zip(zip_path, extract_dir, imported, imported_dstudio, imp_err);
+        tr.check("templates.builtin_6_and_portable_zip_roundtrip",
+                 all_tpl_ok && exp_ok && imp_ok &&
+                 imported.shots.size() == 3 && imported.assets.size() == 1 &&
+                 fs::exists(directcut::utf8_to_path(imported.assets[0].file_path)),
+                 z_err + " " + imp_err);
     }
 
     fs::remove_all(tmp_dir, ec);
