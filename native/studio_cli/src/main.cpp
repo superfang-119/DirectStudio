@@ -693,6 +693,51 @@ int run_selftest_cmd() {
                  z_err + " " + imp_err);
     }
 
+    // 11. Performance caches & Tela acceleration compiler flags
+    {
+        const std::string cpath = directcut::path_to_utf8(tmp_dir / "cache_test.bin");
+        {
+            std::ofstream cf(directcut::utf8_to_path(cpath), std::ios::binary);
+            cf << "INITIAL_PAYLOAD_AAA";
+        }
+        const std::string h1 = sha256_file_hex(cpath);
+        const std::string h2 = sha256_file_hex(cpath);
+        {
+            std::ofstream cf(directcut::utf8_to_path(cpath), std::ios::binary);
+            cf << "MODIFIED_PAYLOAD_BBBBBBB";
+        }
+        const std::string h3 = sha256_file_hex(cpath);
+        TelaRuntime cache_rt;
+        const auto d1 = cache_rt.run_doctor(false);
+        const auto t_doc0 = std::chrono::steady_clock::now();
+        const auto d2 = cache_rt.run_doctor(false);
+        const double doc_cached_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_doc0).count();
+        tr.check("perf.sha256_and_doctor_cache_hit_and_invalidation",
+                 !h1.empty() && h1 == h2 && h3 != h1 && d1.ok && d2.ok && doc_cached_ms < 50.0,
+                 "doc_cached_ms=" + std::to_string(doc_cached_ms));
+
+        TelaConfig pcfg;
+        StudioShot pshot;
+        pshot.mode = ShotMode::T2VA;
+        pshot.spark = true;
+        pshot.prompt = "Bright sunlit coastal highway";
+        const auto auto_args = build_tela_render_args(pshot, QualityTier::Draft, pcfg, "fast.mp4", {});
+        const auto low_args = build_tela_render_args(pshot, QualityTier::Draft, pcfg, "low.mp4", {}, "6gb");
+        StudioShot img_shot;
+        img_shot.mode = ShotMode::Image;
+        img_shot.image_model = "ideogram_4_6";
+        img_shot.prompt = "Sunlit portrait";
+        const auto img_args = build_tela_render_args(img_shot, QualityTier::Draft, pcfg, "fast.png", {});
+        const auto img_srv = build_serve_payload_safe(img_shot, false);
+        tr.check("perf.cuda_graph_and_serve_payload_deload_guard",
+                 contains_arg(auto_args, "--cuda-graph") &&
+                 contains_arg(auto_args, "--spark-reblock-reuse") &&
+                 contains_arg(auto_args, "--preload-codecs") &&
+                 !contains_arg(low_args, "--preload-codecs") &&
+                 contains_arg(img_args, "--cuda-graph") &&
+                 img_srv.ok && !img_srv.payload.contains("upscaler"));
+    }
+
     fs::remove_all(tmp_dir, ec);
     std::cout << "\nSTUDIO SELFTEST " << (tr.failed == 0 ? "OK" : "FAILED")
               << " (" << tr.passed << "/" << (tr.passed + tr.failed) << " passed, "

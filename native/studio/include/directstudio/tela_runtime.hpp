@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -161,8 +162,29 @@ public:
     void set_config(TelaConfig cfg);
     const TelaConfig& config() const { return config_; }
 
-    /// Runs `tela doctor --json` and parses GPU/VRAM telemetry.
-    TelaHardwareInfo run_doctor() const;
+    /// Runs `tela doctor --json` and parses GPU/VRAM telemetry (with 30s TTL cache unless force_refresh).
+    TelaHardwareInfo run_doctor(bool force_refresh = false) const;
+
+    /// Finds a running & healthy resident `tela serve` worker by preset label ('ideogram' | 'h3_fl2va').
+    std::optional<std::pair<ServeWorkerStatus, std::string>> find_ready_worker(const std::string& model_label) const;
+
+    /// Routes eligible still image generation through resident `tela serve` (`/v1/images/generations`), returning false for graceful CLI fallback.
+    bool try_render_image_via_serve(
+        const StudioShot& shot,
+        const std::string& output_path,
+        ProcessRunResult& out_res,
+        std::string& out_worker_id) const;
+
+    /// Routes eligible Draft video generation (T2VA/I2VA) through resident `tela serve` (`/v1/videos`), returning false for graceful CLI fallback.
+    bool try_render_video_via_serve(
+        const StudioShot& shot,
+        QualityTier tier,
+        const std::vector<StudioAsset>& assets,
+        const std::string& compiled_prompt,
+        const std::string& output_path,
+        ProcessRunResult& out_res,
+        std::string& out_worker_id,
+        const std::atomic<bool>* cancel_flag = nullptr) const;
 
     /// Executes `tela render ...` synchronously in a Windows JobObject-managed process.
     ProcessRunResult run_render_cli(
@@ -198,11 +220,15 @@ private:
     std::map<std::string, std::unique_ptr<WorkerEntry>> workers_;
     mutable std::mutex preview_mu_;
     mutable LivePreviewSnapshot live_preview_;
+    mutable std::mutex doctor_mu_;
+    mutable std::optional<TelaHardwareInfo> cached_doctor_;
+    mutable std::chrono::steady_clock::time_point cached_doctor_at_{};
 };
 
 class RenderJobQueue {
 public:
     using CompletionCallback = std::function<void(const RenderJobRecord&)>;
+    using FastExecutor = std::function<bool(ProcessRunResult&, const std::atomic<bool>*)>;
 
     explicit RenderJobQueue(TelaRuntime& runtime);
     ~RenderJobQueue();
@@ -216,7 +242,8 @@ public:
         const std::vector<std::string>& render_args,
         const std::string& output_path,
         const std::string& log_path,
-        std::string input_fingerprint = {});
+        std::string input_fingerprint = {},
+        FastExecutor fast_executor = nullptr);
 
     bool cancel_job(const std::string& job_id);
     std::optional<RenderJobRecord> get_job(const std::string& job_id) const;

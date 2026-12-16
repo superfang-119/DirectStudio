@@ -1,7 +1,7 @@
 // Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   FALLBACK_IMAGE_MODELS,
   IMAGE_ASPECT_RATIOS,
@@ -106,18 +106,35 @@ export const App: React.FC = () => {
     void refreshHardware()
   }, [refreshState, refreshHardware])
 
-  // Poll queue & inline Kitty live preview while any render/generation is running
+  const lastQueueSigRef = useRef('')
+  const lastPreviewSigRef = useRef('')
+
+  // Poll queue & inline Kitty live preview only while jobs are active, skipping redundant React re-renders
+  const hasActiveJobs = busy || jobs.some((j) => j.status === 'running' || j.status === 'queued')
   useEffect(() => {
-    const hasActive = busy || jobs.some((j) => j.status === 'running' || j.status === 'queued')
-    if (!hasActive) return
+    if (!hasActiveJobs) return
     const id = setInterval(() => {
       void window.directStudio.callTool<{ jobs: RenderJob[]; livePreview?: LivePreviewState }>('get_job_queue').then((r) => {
-        if (r.ok && r.data?.jobs) setJobs(r.data.jobs)
-        if (r.ok && r.data?.livePreview) setLivePreview(r.data.livePreview)
+        if (!r.ok || !r.data) return
+        if (r.data.jobs) {
+          const sig = r.data.jobs.map((j) => `${j.jobId}:${j.status}:${j.wallSec}`).join('|')
+          if (sig !== lastQueueSigRef.current) {
+            lastQueueSigRef.current = sig
+            setJobs(r.data.jobs)
+          }
+        }
+        if (r.data.livePreview) {
+          const lp = r.data.livePreview
+          const pSig = `${lp.active}:${lp.stage}:${lp.stepText}:${lp.kittyFrameCount}:${lp.frameDataUrl.length}`
+          if (pSig !== lastPreviewSigRef.current) {
+            lastPreviewSigRef.current = pSig
+            setLivePreview(lp)
+          }
+        }
       })
     }, 450)
     return () => clearInterval(id)
-  }, [busy, jobs])
+  }, [hasActiveJobs])
 
   const runAction = useCallback(async <T = Record<string, unknown>>(
     tool: string,
@@ -840,12 +857,25 @@ export const App: React.FC = () => {
                   Scale: {state?.previewConfig?.previewScale ?? 1}×
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                <button className="btn btn-accent" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'start', workerId: 'ideo_serve', preset: 'ideogram', port: 18781 }, 'Ideogram 常驻池已就绪').then(refreshHardware)}>
-                  启动 Ideogram 常驻 (1.24s热机)
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                <button
+                  className="btn btn-accent"
+                  data-testid="btn-warm-dual-serve"
+                  disabled={busy}
+                  onClick={async () => {
+                    const r1 = await runAction('manage_tela_workers', { action: 'start', workerId: 'ideo_serve', preset: 'ideogram', port: 18781 }, undefined)
+                    if (!r1) return
+                    const r2 = await runAction('manage_tela_workers', { action: 'start', workerId: 'h3_serve', preset: 'h3_fl2va', port: 18782 }, '双池热机已就绪（生图 ~1.2s · H3 Draft 零冷启动）')
+                    if (r2) await refreshHardware()
+                  }}
+                >
+                  ⚡ 一键双池热机加速 (Ideogram + H3 Draft)
+                </button>
+                <button className="btn" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'start', workerId: 'ideo_serve', preset: 'ideogram', port: 18781 }, 'Ideogram 常驻池已就绪').then(refreshHardware)}>
+                  仅启动 Ideogram 常驻
                 </button>
                 <button className="btn btn-purple" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'start', workerId: 'h3_serve', preset: 'h3_fl2va', port: 18782 }, 'H3 FL2VA 常驻池已就绪').then(refreshHardware)}>
-                  启动 H3 常驻池
+                  仅启动 H3 常驻池
                 </button>
                 <button className="btn" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'stop_all' }, '已停止全部常驻进程').then(refreshHardware)}>
                   释放全部显存

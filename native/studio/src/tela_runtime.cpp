@@ -2,6 +2,7 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 #include "directstudio/tela_runtime.hpp"
+#include "directstudio/prompt_compiler.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,8 @@
 #include <functional>
 #include <sstream>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -246,6 +249,80 @@ HttpResponse winhttp_request(
     WinHttpCloseHandle(hSession);
     return res;
 #endif
+}
+
+std::string format_wall_sec_2(double v) {
+    std::ostringstream oss;
+    oss.setf(std::ios::fixed);
+    oss.precision(2);
+    oss << v;
+    return oss.str();
+}
+
+std::string base64_encode_bytes(const std::string& raw) {
+    static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((raw.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i < raw.size()) {
+        const uint32_t a = static_cast<uint8_t>(raw[i++]);
+        const bool has_b = i < raw.size();
+        const uint32_t b = has_b ? static_cast<uint8_t>(raw[i++]) : 0;
+        const bool has_c = i < raw.size();
+        const uint32_t c = has_c ? static_cast<uint8_t>(raw[i++]) : 0;
+        const uint32_t triple = (a << 16) | (b << 8) | c;
+        out.push_back(kB64[(triple >> 18) & 0x3F]);
+        out.push_back(kB64[(triple >> 12) & 0x3F]);
+        out.push_back(has_b ? kB64[(triple >> 6) & 0x3F] : '=');
+        out.push_back(has_c ? kB64[triple & 0x3F] : '=');
+    }
+    return out;
+}
+
+std::string read_image_data_uri(const std::string& file_path) {
+    if (file_path.empty()) return {};
+    std::error_code ec;
+    const fs::path p = directcut::utf8_to_path(file_path);
+    if (!fs::exists(p, ec) || !fs::is_regular_file(p, ec)) return {};
+    std::ifstream ifs(p, std::ios::binary);
+    if (!ifs.is_open()) return {};
+    std::string bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) return {};
+    std::string ext = directcut::path_to_utf8(p.extension());
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const std::string mime = (ext == ".jpg" || ext == ".jpeg") ? "image/jpeg"
+        : (ext == ".webp") ? "image/webp" : "image/png";
+    return "data:" + mime + ";base64," + base64_encode_bytes(bytes);
+}
+
+bool write_binary_atomic(const std::string& utf8_path, const void* data, size_t size) {
+    if (!data || size == 0 || utf8_path.empty()) return false;
+    std::error_code ec;
+    const fs::path p = directcut::utf8_to_path(utf8_path);
+    if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
+    const fs::path tmp = directcut::utf8_to_path(utf8_path + ".tmp_" + directcut::generate_uuid().substr(0, 8));
+    {
+        std::ofstream ofs(tmp, std::ios::binary);
+        if (!ofs.is_open()) return false;
+        ofs.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, p, ec);
+    if (ec) {
+        fs::remove(p, ec);
+        ec.clear();
+        fs::rename(tmp, p, ec);
+        if (ec) {
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    return true;
 }
 
 double parse_rate_str(const std::string& r) {
@@ -522,9 +599,32 @@ ProcessRunResult run_external_process(
 MediaProbeInfo probe_media_file(const std::string& path, bool run_xerror_check) {
     MediaProbeInfo info;
     std::error_code ec;
-    if (path.empty() || !fs::exists(directcut::utf8_to_path(path), ec)) {
+    const fs::path fp = directcut::utf8_to_path(path);
+    if (path.empty() || !fs::exists(fp, ec) || !fs::is_regular_file(fp, ec)) {
         info.error = "Media file does not exist: " + path;
         return info;
+    }
+
+    const uintmax_t fsize = fs::file_size(fp, ec);
+    if (ec) ec.clear();
+    const auto fmt = fs::last_write_time(fp, ec);
+    const int64_t mtime_ticks = ec ? -1 : static_cast<int64_t>(fmt.time_since_epoch().count());
+    ec.clear();
+
+    struct ProbeCacheEntry {
+        uintmax_t size = 0;
+        int64_t mtime_ticks = -1;
+        MediaProbeInfo info;
+    };
+    static std::mutex s_probe_mu;
+    static std::unordered_map<std::string, ProbeCacheEntry> s_probe_cache;
+
+    if (!run_xerror_check && mtime_ticks >= 0) {
+        std::lock_guard<std::mutex> lk(s_probe_mu);
+        auto it = s_probe_cache.find(path);
+        if (it != s_probe_cache.end() && it->second.size == fsize && it->second.mtime_ticks == mtime_ticks) {
+            return it->second.info;
+        }
     }
 
     const std::string ffprobe = resolve_ffprobe_executable();
@@ -595,6 +695,11 @@ MediaProbeInfo probe_media_file(const std::string& path, bool run_xerror_check) 
             info.error = xr.output;
         }
     }
+    if (!run_xerror_check && info.ok && mtime_ticks >= 0) {
+        std::lock_guard<std::mutex> lk(s_probe_mu);
+        if (s_probe_cache.size() >= 1024) s_probe_cache.clear();
+        s_probe_cache[path] = ProbeCacheEntry{fsize, mtime_ticks, info};
+    }
     return info;
 }
 
@@ -629,8 +734,12 @@ TelaRuntime::~TelaRuntime() {
 
 void TelaRuntime::set_config(TelaConfig cfg) {
     cfg.tela_exe = resolve_tela_executable(cfg.tela_exe);
-    std::lock_guard<std::mutex> lk(mu_);
-    config_ = std::move(cfg);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        config_ = std::move(cfg);
+    }
+    std::lock_guard<std::mutex> dlk(doctor_mu_);
+    cached_doctor_.reset();
 }
 
 std::map<std::string, std::string> TelaRuntime::build_child_env() const {
@@ -649,7 +758,17 @@ LivePreviewSnapshot TelaRuntime::live_preview() const {
     return live_preview_;
 }
 
-TelaHardwareInfo TelaRuntime::run_doctor() const {
+TelaHardwareInfo TelaRuntime::run_doctor(bool force_refresh) const {
+    if (!force_refresh) {
+        std::lock_guard<std::mutex> dlk(doctor_mu_);
+        if (cached_doctor_.has_value() && cached_doctor_->ok) {
+            const auto age = std::chrono::steady_clock::now() - cached_doctor_at_;
+            if (age < std::chrono::seconds(30)) {
+                return *cached_doctor_;
+            }
+        }
+    }
+
     TelaHardwareInfo info;
     const ProcessRunResult r = run_render_cli({"__RAW_SUBCOMMAND__", "doctor", "--json"}, {}, 30, nullptr);
     info.raw_json = r.output;
@@ -733,6 +852,11 @@ TelaHardwareInfo TelaRuntime::run_doctor() const {
         }
     } catch (const std::exception& e) {
         info.error = std::string("Failed parsing tela doctor JSON: ") + e.what();
+    }
+    if (info.ok) {
+        std::lock_guard<std::mutex> dlk(doctor_mu_);
+        cached_doctor_ = info;
+        cached_doctor_at_ = std::chrono::steady_clock::now();
     }
     return info;
 }
@@ -948,9 +1072,197 @@ std::vector<ServeWorkerStatus> TelaRuntime::list_workers() const {
     return out;
 }
 
+std::optional<std::pair<ServeWorkerStatus, std::string>> TelaRuntime::find_ready_worker(const std::string& model_label) const {
+    std::optional<std::pair<ServeWorkerStatus, std::string>> cand;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (const auto& [_, w] : workers_) {
+            if (w->status.model_label != model_label) continue;
+            ServeWorkerStatus st = w->status;
+#ifdef _WIN32
+            DWORD code = 0;
+            if (w->process && GetExitCodeProcess(w->process, &code)) {
+                st.running = (code == STILL_ACTIVE);
+            }
+#endif
+            if (st.running) {
+                cand = {st, w->api_key};
+                break;
+            }
+        }
+    }
+    if (!cand.has_value()) return std::nullopt;
+    const HttpResponse hr = http_get("http://127.0.0.1:" + std::to_string(cand->first.port) + "/health", {}, 1000);
+    if (!hr.ok()) return std::nullopt;
+    try {
+        const auto j = nlohmann::json::parse(hr.body);
+        if (j.value("status", "") == "ok" && j.value("ready", true)) {
+            cand->first.ready = true;
+            return cand;
+        }
+    } catch (...) {
+    }
+    return std::nullopt;
+}
+
+bool TelaRuntime::try_render_image_via_serve(
+    const StudioShot& shot,
+    const std::string& output_path,
+    ProcessRunResult& out_res,
+    std::string& out_worker_id) const {
+    if (shot.mode != ShotMode::Image) return false;
+    if (shot.image_model != "ideogram_4_6") return false;
+    if (!shot.image_task.empty() && shot.image_task != "t2i") return false;
+    if (!shot.lora_path.empty() || !shot.refs.empty() || shot.cfg_scale > 0.0 || !shot.sampler.empty()) return false;
+
+    const auto worker = find_ready_worker("ideogram");
+    if (!worker.has_value()) return false;
+
+    const ServePayloadResult sp = build_serve_payload_safe(shot, false);
+    if (!sp.ok) return false;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    std::map<std::string, std::string> hdrs;
+    if (!worker->second.empty()) {
+        hdrs["Authorization"] = "Bearer " + worker->second;
+    }
+    const std::string url = "http://127.0.0.1:" + std::to_string(worker->first.port) + "/v1/images/generations";
+    const HttpResponse hr = http_post_json(url, sp.payload, hdrs, 180000);
+    if (!hr.ok()) return false;
+
+    try {
+        const auto j = nlohmann::json::parse(hr.body);
+        if (!j.contains("data") || !j.at("data").is_array() || j.at("data").empty()) return false;
+        const std::string b64 = j.at("data").at(0).value("b64_json", "");
+        if (b64.empty()) return false;
+        const std::vector<uint8_t> png = base64_decode(b64);
+        if (png.size() < 64 || !write_binary_atomic(output_path, png.data(), png.size())) return false;
+
+        const double wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        out_worker_id = worker->first.worker_id;
+        out_res = ProcessRunResult{};
+        out_res.exit_code = 0;
+        out_res.wall_sec = wall_sec;
+        out_res.perf.total_s = format_wall_sec_2(wall_sec) + "s";
+        out_res.perf.raw_line = "[tela:serve] worker=" + out_worker_id + " total=" + out_res.perf.total_s;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool TelaRuntime::try_render_video_via_serve(
+    const StudioShot& shot,
+    QualityTier tier,
+    const std::vector<StudioAsset>& assets,
+    const std::string& compiled_prompt,
+    const std::string& output_path,
+    ProcessRunResult& out_res,
+    std::string& out_worker_id,
+    const std::atomic<bool>* cancel_flag) const {
+    if (tier != QualityTier::Draft) return false;
+    if (shot.mode != ShotMode::T2VA && shot.mode != ShotMode::I2VA) return false;
+    if (shot.last_frame_asset_id.has_value() && !shot.last_frame_asset_id->empty()) return false;
+    if (!shot.refs.empty() || !shot.dials.empty()) return false;
+
+    const auto worker = find_ready_worker("h3_fl2va");
+    if (!worker.has_value()) return false;
+
+    std::string input_ref_uri;
+    if (shot.mode == ShotMode::I2VA) {
+        if (!shot.first_frame_asset_id.has_value() || shot.first_frame_asset_id->empty()) return false;
+        std::string ff_path;
+        for (const auto& a : assets) {
+            if (a.id == *shot.first_frame_asset_id) {
+                ff_path = a.file_path;
+                break;
+            }
+        }
+        input_ref_uri = read_image_data_uri(ff_path);
+        if (input_ref_uri.empty()) return false;
+    }
+
+    const auto [rw, rh] = compute_video_render_dims(shot, tier);
+    const int frames = align_h3_frames(shot.frames);
+    nlohmann::json opts = nlohmann::json::array({"cfg=1.0", "shift=12/3"});
+    if (shot.spark) opts.push_back("spark=on");
+    opts.push_back(shot.generate_audio ? "audio=generate" : "audio=none");
+
+    // Never include pixel `upscaler` in serve payloads (prevents 20s 32B TE deload).
+    nlohmann::json payload = {
+        {"prompt", compiled_prompt.empty() ? shot.prompt : compiled_prompt},
+        {"size", std::to_string(rw) + "x" + std::to_string(rh)},
+        {"frames", frames},
+        {"steps", 4},
+        {"seed", shot.seed},
+        {"options", std::move(opts)}
+    };
+    if (!input_ref_uri.empty()) {
+        payload["input_reference"] = std::move(input_ref_uri);
+    }
+
+    std::map<std::string, std::string> hdrs;
+    if (!worker->second.empty()) {
+        hdrs["Authorization"] = "Bearer " + worker->second;
+    }
+    const std::string base = "http://127.0.0.1:" + std::to_string(worker->first.port);
+    const auto t0 = std::chrono::steady_clock::now();
+    const HttpResponse post_res = http_post_json(base + "/v1/videos", payload, hdrs, 15000);
+    if (!post_res.ok()) return false;
+
+    std::string vid_id;
+    try {
+        const auto pj = nlohmann::json::parse(post_res.body);
+        vid_id = pj.value("id", "");
+    } catch (...) {
+        return false;
+    }
+    if (vid_id.empty()) return false;
+
+    bool completed = false;
+    for (int i = 0; i < 900; ++i) {
+        if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+            out_res.cancelled = true;
+            return false;
+        }
+        const HttpResponse st_res = http_get(base + "/v1/videos/" + vid_id, hdrs, 5000);
+        if (st_res.ok()) {
+            try {
+                const auto sj = nlohmann::json::parse(st_res.body);
+                const std::string st = sj.value("status", "");
+                if (st == "completed") {
+                    completed = true;
+                    break;
+                }
+                if (st == "failed" || st == "error" || st == "cancelled") {
+                    return false;
+                }
+            } catch (...) {
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    if (!completed) return false;
+
+    const HttpResponse dl = http_get(base + "/v1/videos/" + vid_id + "/content", hdrs, 30000);
+    if (!dl.ok() || dl.body.size() < 256 || !write_binary_atomic(output_path, dl.body.data(), dl.body.size())) {
+        return false;
+    }
+
+    const double wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    out_worker_id = worker->first.worker_id;
+    out_res = ProcessRunResult{};
+    out_res.exit_code = 0;
+    out_res.wall_sec = wall_sec;
+    out_res.perf.total_s = format_wall_sec_2(wall_sec) + "s";
+    out_res.perf.raw_line = "[tela:serve] worker=" + out_worker_id + " total=" + out_res.perf.total_s;
+    return true;
+}
+
 struct RenderJobQueue::PendingJob {
     RenderJobRecord record;
     std::vector<std::string> render_args;
+    FastExecutor fast_executor;
     std::atomic<bool> cancel_flag{false};
 };
 
@@ -980,7 +1292,8 @@ std::string RenderJobQueue::enqueue_cli_job(
     const std::vector<std::string>& render_args,
     const std::string& output_path,
     const std::string& log_path,
-    std::string input_fingerprint) {
+    std::string input_fingerprint,
+    FastExecutor fast_executor) {
     auto pj = std::make_shared<PendingJob>();
     pj->record.job_id = directcut::generate_uuid();
     pj->record.shot_id = shot_id;
@@ -991,6 +1304,7 @@ std::string RenderJobQueue::enqueue_cli_job(
     pj->record.log_path = log_path;
     pj->record.input_fingerprint = std::move(input_fingerprint);
     pj->render_args = render_args;
+    pj->fast_executor = std::move(fast_executor);
 
     const std::string id = pj->record.job_id;
     {
@@ -1061,7 +1375,18 @@ void RenderJobQueue::worker_loop() {
             next->record.status = JobStatus::Running;
         }
 
-        const ProcessRunResult rr = runtime_.run_render_cli(next->render_args, next->record.log_path, 480, &next->cancel_flag);
+        ProcessRunResult rr;
+        bool fast_ok = false;
+        if (next->fast_executor) {
+            try {
+                fast_ok = next->fast_executor(rr, &next->cancel_flag);
+            } catch (...) {
+                fast_ok = false;
+            }
+        }
+        if (!fast_ok && !next->cancel_flag.load(std::memory_order_acquire)) {
+            rr = runtime_.run_render_cli(next->render_args, next->record.log_path, 480, &next->cancel_flag);
+        }
         RenderJobRecord snapshot;
         CompletionCallback cb;
         JobStatus final_status = JobStatus::Failed;

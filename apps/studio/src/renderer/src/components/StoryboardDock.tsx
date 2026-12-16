@@ -100,7 +100,7 @@ export const StoryboardDock: React.FC<StoryboardDockProps> = ({
                 <div className="shot-preview">
                   {tk && url ? (
                     isVideoPath(tk.outputPath) ? (
-                      <video src={url} muted preload="metadata" />
+                      <video src={url} muted preload="none" />
                     ) : (
                       <img src={url} alt={s.title} />
                     )

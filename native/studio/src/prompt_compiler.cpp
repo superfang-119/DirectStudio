@@ -857,6 +857,8 @@ std::vector<std::string> build_tela_render_args(
         }
         if (!budget.empty() && budget != "auto") {
             args.insert(args.end(), {"--vram-budget", budget});
+        } else {
+            args.insert(args.end(), {"--cuda-graph", "auto"});
         }
         args.insert(args.end(), {"-o", output_path});
         return args;
@@ -894,12 +896,16 @@ std::vector<std::string> build_tela_render_args(
         "--sampler", "euler",
         "--cfg", "1.0",
         "--shift", "12/3",
+        "--cuda-graph", "auto",
         "--quant", "dit=int8",
         "--quant", "vae-video-enc=fp16",
         "--quant", "text=nvfp4"
     });
     if (shot.spark) {
-        args.insert(args.end(), {"--spark", "on"});
+        args.insert(args.end(), {"--spark", "on", "--spark-reblock-reuse", "on"});
+    }
+    if (budget == "auto" && cfg.preload_codecs) {
+        args.insert(args.end(), {"--preload-codecs", "on"});
     }
 
     if ((shot.mode == ShotMode::I2VA || shot.mode == ShotMode::FL2VA) && shot.first_frame_asset_id.has_value()) {

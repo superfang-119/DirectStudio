@@ -10,8 +10,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 #include "directcut/room_io.hpp"
 
@@ -227,6 +229,25 @@ std::string sha256_file_hex(const std::string& utf8_path) {
     if (!fs::exists(p, ec) || !fs::is_regular_file(p, ec)) return {};
     const uintmax_t sz = fs::file_size(p, ec);
     if (ec) return {};
+    const auto mt = fs::last_write_time(p, ec);
+    const int64_t mtime_ticks = ec ? -1 : static_cast<int64_t>(mt.time_since_epoch().count());
+    ec.clear();
+
+    struct FileHashCacheEntry {
+        uintmax_t size = 0;
+        int64_t mtime_ticks = -1;
+        std::string hex;
+    };
+    static std::mutex s_hash_mu;
+    static std::unordered_map<std::string, FileHashCacheEntry> s_hash_cache;
+
+    if (mtime_ticks >= 0) {
+        std::lock_guard<std::mutex> lk(s_hash_mu);
+        auto it = s_hash_cache.find(utf8_path);
+        if (it != s_hash_cache.end() && it->second.size == sz && it->second.mtime_ticks == mtime_ticks) {
+            return it->second.hex;
+        }
+    }
 
     std::ifstream ifs(p, std::ios::binary);
     if (!ifs.is_open()) return {};
@@ -262,7 +283,13 @@ std::string sha256_file_hex(const std::string& utf8_path) {
             ctx.update(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(got));
         }
     }
-    return ctx.final_hex();
+    const std::string hex = ctx.final_hex();
+    if (mtime_ticks >= 0 && !hex.empty()) {
+        std::lock_guard<std::mutex> lk(s_hash_mu);
+        if (s_hash_cache.size() >= 1024) s_hash_cache.clear();
+        s_hash_cache[utf8_path] = FileHashCacheEntry{sz, mtime_ticks, hex};
+    }
+    return hex;
 }
 
 bool can_connect_continuity(const StudioShot& curr, const StudioShot& next) {

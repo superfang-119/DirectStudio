@@ -212,7 +212,8 @@ void StudioMcpEngine::on_render_job_completed(const RenderJobRecord& rec) {
 std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std::string& name, const nlohmann::json& args) {
     // 1. Hardware & Tela Workers (2 of 6 in module 1)
     if (name == "get_hardware_and_tela_status") {
-        const auto hw = runtime_.run_doctor();
+        const bool force_refresh = args.value("forceRefresh", false);
+        const auto hw = runtime_.run_doctor(force_refresh);
         const auto plan = plan_execution(hw);
         const auto workers = runtime_.list_workers();
         TelaConfig cfg;
@@ -456,6 +457,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                     "--vae", cfg.ideogram_vae,
                     "--quant", "dit=int8",
                     "--quant", "text=int8",
+                    "--cuda-graph", "auto",
                     "--preload-codecs", "on"
                 };
                 if (!cfg.ideogram_skin_lora.empty() && fs::exists(directcut::utf8_to_path(cfg.ideogram_skin_lora))) {
@@ -468,6 +470,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                     "--quant", "dit=int8",
                     "--quant", "text=nvfp4",
                     "--quant", "vae-video-enc=fp16",
+                    "--cuda-graph", "auto",
                     "--preload-codecs", "on"
                 };
             } else if (args.contains("serveArgs") && args.at("serveArgs").is_array()) {
@@ -631,8 +634,31 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             }
         }
 
-        const auto render_args = build_tela_render_args(pseudo, tier, cfg, out_path, assets);
-        const ProcessRunResult rr = runtime_.run_render_cli(render_args, log_path, 360, nullptr);
+        ProcessRunResult rr;
+        std::string used_worker;
+        const bool need_upscale = (tier != QualityTier::Draft && !up_tier.empty() && up_tier != "none");
+        const std::string serve_raw_path = need_upscale ? (out_path + ".serve_base.png") : out_path;
+        bool served_ok = runtime_.try_render_image_via_serve(pseudo, serve_raw_path, rr, used_worker);
+        if (served_ok && need_upscale) {
+            UpscaleOptions uopts;
+            uopts.color_fix = "lab";
+            uopts.seed = pseudo.seed;
+            const auto uargs = build_tela_upscale_args(serve_raw_path, up_tier, cfg, out_path, uopts);
+            const ProcessRunResult urr = runtime_.run_render_cli(uargs, log_path, 360, nullptr);
+            std::error_code ec;
+            fs::remove(directcut::utf8_to_path(serve_raw_path), ec);
+            if (urr.exit_code == 0 && fs::exists(directcut::utf8_to_path(out_path))) {
+                rr.wall_sec += urr.wall_sec;
+                rr.perf.raw_line += " + upscale(" + up_tier + ")";
+            } else {
+                served_ok = false;
+                used_worker.clear();
+            }
+        }
+        if (!served_ok) {
+            const auto render_args = build_tela_render_args(pseudo, tier, cfg, out_path, assets);
+            rr = runtime_.run_render_cli(render_args, log_path, 360, nullptr);
+        }
         if (rr.exit_code != 0 || !fs::exists(directcut::utf8_to_path(out_path))) {
             return tool_error("Tela generate_asset_image failed (rc=" + std::to_string(rr.exit_code) + "). Log: " + log_path + "\n" + rr.error);
         }
@@ -659,6 +685,8 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             {"ok", true},
             {"assetId", asset_id},
             {"outputPath", out_path},
+            {"engine", used_worker.empty() ? "tela_cli" : "tela_serve"},
+            {"workerId", used_worker},
             {"model", model_id},
             {"task", task},
             {"steps", pseudo.steps},
@@ -927,8 +955,16 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             return tool_error(prep_err);
         }
         const auto render_args = build_tela_render_args(shot, tier, cfg, out_path, assets, vram_ov, prev_ptr, next_ptr);
+        const std::string compiled_prompt = compile_shot_prompt_with_continuity(shot, prev_ptr, next_ptr);
+        RenderJobQueue::FastExecutor fast_exec = nullptr;
+        if (tier == QualityTier::Draft && vram_ov.empty()) {
+            fast_exec = [this, shot, tier, assets, compiled_prompt, out_path](ProcessRunResult& rres, const std::atomic<bool>* cflag) {
+                std::string wid;
+                return runtime_.try_render_video_via_serve(shot, tier, assets, compiled_prompt, out_path, rres, wid, cflag);
+            };
+        }
         const std::string job_id = job_queue_.enqueue_cli_job(
-            shot.id, shot.code + " (" + to_string(tier) + ")", tier, render_args, out_path, log_path, expected_fp);
+            shot.id, shot.code + " (" + to_string(tier) + ")", tier, render_args, out_path, log_path, expected_fp, std::move(fast_exec));
 
         if (is_async) {
             return tool_ok({
@@ -1163,8 +1199,18 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 return tool_error(it.shot.code + ": " + prep_err);
             }
             const auto rargs = build_tela_render_args(it.shot, tier, cfg, it.out_path, assets, {}, prev_ptr, next_ptr);
+            const std::string compiled_prompt = compile_shot_prompt_with_continuity(it.shot, prev_ptr, next_ptr);
+            RenderJobQueue::FastExecutor fast_exec = nullptr;
+            if (tier == QualityTier::Draft) {
+                const StudioShot shot_copy = it.shot;
+                const std::string op_copy = it.out_path;
+                fast_exec = [this, shot_copy, tier, assets, compiled_prompt, op_copy](ProcessRunResult& rres, const std::atomic<bool>* cflag) {
+                    std::string wid;
+                    return runtime_.try_render_video_via_serve(shot_copy, tier, assets, compiled_prompt, op_copy, rres, wid, cflag);
+                };
+            }
             queued_jobs.push_back(job_queue_.enqueue_cli_job(
-                it.shot.id, it.shot.code + " batch", tier, rargs, it.out_path, it.out_path + ".log", it.fp));
+                it.shot.id, it.shot.code + " batch", tier, rargs, it.out_path, it.out_path + ".log", it.fp, std::move(fast_exec)));
         }
         if (wait && !dry_run && !queued_jobs.empty()) {
             job_queue_.wait_all();

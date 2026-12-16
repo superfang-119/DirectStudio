@@ -59,6 +59,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const planBadge = hwStatus?.executionPlan?.mode === 'high_vram_split_workers'
     ? '防驱逐分治'
     : hwStatus?.executionPlan?.recommendedVramBudget || 'auto'
+  const readyWorkers = (hwStatus?.workers || []).filter((w) => w.running && w.ready).length
 
   return (
     <header className="topbar" data-testid="region-topbar">
@@ -124,6 +125,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className={`dot ${hwStatus?.gpu?.ok ? '' : 'warn'}`} />
           <span>{gpuLabel}</span>
           <span style={{ color: 'var(--text-2)' }}>· {planBadge}</span>
+          {readyWorkers > 0 && (
+            <span style={{ color: 'var(--green)', fontWeight: 700 }}> · ⚡ 热机×{readyWorkers}</span>
+          )}
         </button>
 
         <button className="btn btn-xs" data-testid="btn-theme-toggle" onClick={onToggleTheme}>
