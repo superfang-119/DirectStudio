@@ -390,6 +390,13 @@ nlohmann::json to_json(const StudioShot& s) {
     for (const auto& t : s.takes) j["takes"].push_back(to_json(t));
     if (s.active_take_id.has_value()) j["activeTakeId"] = *s.active_take_id;
     j["notes"] = s.notes;
+    j["imageModel"] = s.image_model;
+    if (!s.custom_checkpoint.empty()) j["customCheckpoint"] = s.custom_checkpoint;
+    if (!s.lora_path.empty()) j["loraPath"] = s.lora_path;
+    j["loraStrength"] = s.lora_strength;
+    if (!s.sampler.empty()) j["sampler"] = s.sampler;
+    if (s.cfg_scale > 0.0) j["cfgScale"] = s.cfg_scale;
+    if (!s.upscale_after.empty() && s.upscale_after != "none") j["upscaleAfter"] = s.upscale_after;
     return j;
 }
 
@@ -425,6 +432,13 @@ StudioShot shot_from_json(const nlohmann::json& j) {
     }
     if (j.contains("activeTakeId") && j.at("activeTakeId").is_string()) s.active_take_id = j.at("activeTakeId").get<std::string>();
     read_opt(j, "notes", s.notes);
+    read_opt(j, "imageModel", s.image_model);
+    read_opt(j, "customCheckpoint", s.custom_checkpoint);
+    read_opt(j, "loraPath", s.lora_path);
+    read_opt(j, "loraStrength", s.lora_strength);
+    read_opt(j, "sampler", s.sampler);
+    read_opt(j, "cfgScale", s.cfg_scale);
+    read_opt(j, "upscaleAfter", s.upscale_after);
     return s;
 }
 
@@ -438,6 +452,9 @@ nlohmann::json to_json(const TelaConfig& c) {
         {"ideogramTextEncoder", c.ideogram_text_encoder},
         {"ideogramVae", c.ideogram_vae},
         {"ideogramSkinLora", c.ideogram_skin_lora},
+        {"h3ImageCheckpoint", c.h3_image_checkpoint},
+        {"h3ImageVae", c.h3_image_vae},
+        {"h3OmnirefCheckpoint", c.h3_omniref_checkpoint},
         {"h3Fl2vaCheckpoint", c.h3_fl2va_checkpoint},
         {"h3Ref2vaCheckpoint", c.h3_ref2va_checkpoint},
         {"h3Turbo4Lora", c.h3_turbo4_lora},
@@ -463,6 +480,9 @@ TelaConfig tela_config_from_json(const nlohmann::json& j) {
     read_opt(j, "ideogramTextEncoder", c.ideogram_text_encoder);
     read_opt(j, "ideogramVae", c.ideogram_vae);
     read_opt(j, "ideogramSkinLora", c.ideogram_skin_lora);
+    read_opt(j, "h3ImageCheckpoint", c.h3_image_checkpoint);
+    read_opt(j, "h3ImageVae", c.h3_image_vae);
+    read_opt(j, "h3OmnirefCheckpoint", c.h3_omniref_checkpoint);
     read_opt(j, "h3Fl2vaCheckpoint", c.h3_fl2va_checkpoint);
     read_opt(j, "h3Ref2vaCheckpoint", c.h3_ref2va_checkpoint);
     read_opt(j, "h3Turbo4Lora", c.h3_turbo4_lora);

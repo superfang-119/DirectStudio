@@ -664,9 +664,55 @@ TelaHardwareInfo TelaRuntime::run_doctor() const {
             if (g.contains("cc") && g.at("cc").is_number_integer()) info.sm_arch = g.at("cc").get<int>();
             if (g.contains("ok") && g.at("ok").is_boolean()) info.ok = g.at("ok").get<bool>();
         }
-        if (j.contains("models") && j.at("models").is_object() &&
-            j.at("models").contains("missing_components") && j.at("models").at("missing_components").is_array()) {
-            info.missing_components = j.at("models").at("missing_components").get<std::vector<std::string>>();
+        if (j.contains("models") && j.at("models").is_object()) {
+            const auto& m = j.at("models");
+            if (m.contains("missing_components") && m.at("missing_components").is_array()) {
+                info.missing_components = m.at("missing_components").get<std::vector<std::string>>();
+            }
+            if (m.contains("checkpoints") && m.at("checkpoints").is_array()) {
+                for (const auto& ck : m.at("checkpoints")) {
+                    if (!ck.is_object()) continue;
+                    if (ck.value("upscaler", false)) continue;
+                    DiscoveredModelInfo dm;
+                    dm.name = ck.value("name", "");
+                    dm.source = ck.value("source", "");
+                    dm.family = ck.value("family", "");
+                    if (ck.contains("bytes") && ck.at("bytes").is_number()) {
+                        dm.size_mb = ck.at("bytes").get<double>() / (1024.0 * 1024.0);
+                    }
+                    if (ck.contains("capabilities") && ck.at("capabilities").is_object()) {
+                        const auto& caps = ck.at("capabilities");
+                        dm.can_image = caps.value("image", false);
+                        dm.can_video = caps.value("video", false);
+                    }
+                    if (dm.name == "Ideogram" && !config_.ideogram_checkpoint.empty()) {
+                        dm.path = config_.ideogram_checkpoint;
+                    } else if (dm.source == "tela" && !config_.models_dir.empty()) {
+                        dm.path = directcut::path_to_utf8(directcut::utf8_to_path(config_.models_dir) / "diffusion_models" / directcut::utf8_to_path(dm.name));
+                    } else if (dm.source == "comfyui" && !config_.comfyui_models_dir.empty()) {
+                        dm.path = directcut::path_to_utf8(directcut::utf8_to_path(config_.comfyui_models_dir) / "diffusion_models" / directcut::utf8_to_path(dm.name));
+                    } else {
+                        dm.path = dm.name;
+                    }
+                    if (!dm.name.empty()) {
+                        info.discovered_checkpoints.push_back(std::move(dm));
+                    }
+                }
+            }
+            if (m.contains("loras") && m.at("loras").is_array()) {
+                for (const auto& lr : m.at("loras")) {
+                    if (!lr.is_string()) continue;
+                    const std::string lname = lr.get<std::string>();
+                    if (lname.empty()) continue;
+                    DiscoveredModelInfo dm;
+                    dm.name = lname;
+                    dm.path = lname;
+                    dm.family = "lora";
+                    dm.can_image = true;
+                    dm.can_video = true;
+                    info.discovered_loras.push_back(std::move(dm));
+                }
+            }
         }
         if (!info.ok && j.contains("ok") && j.at("ok").is_boolean()) {
             info.ok = j.at("ok").get<bool>();

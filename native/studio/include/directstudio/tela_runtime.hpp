@@ -21,6 +21,16 @@
 
 namespace directstudio {
 
+struct DiscoveredModelInfo {
+    std::string name;
+    std::string path;
+    std::string source;
+    std::string family;
+    double size_mb = 0.0;
+    bool can_image = false;
+    bool can_video = false;
+};
+
 struct TelaHardwareInfo {
     bool ok = false;
     std::string gpu_name;
@@ -29,6 +39,8 @@ struct TelaHardwareInfo {
     int sm_arch = 0;
     std::string tela_version;
     std::vector<std::string> missing_components;
+    std::vector<DiscoveredModelInfo> discovered_checkpoints;
+    std::vector<DiscoveredModelInfo> discovered_loras;
     std::string raw_json;
     std::string error;
 };

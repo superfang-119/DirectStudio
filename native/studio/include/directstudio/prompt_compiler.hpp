@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -35,6 +36,10 @@ int align_h3_frames(int frames);
 
 /// Aligns pixel dimension to a positive multiple of 32 (required by --latent-upscaler and H3).
 int align_dim_32(int dim);
+
+/// Resolves 32px-aligned (width, height) from preset resolution tier ('720p'|'1k'|'1.5k'|'2k')
+/// and aspect ratio ('1:1'|'16:9'|'9:16'|'3:4'|'4:3'|'2:3'|'3:2'|'21:9'). Defaults to 1024x1024.
+std::pair<int, int> resolve_image_preset_dims(const std::string& resolution, const std::string& aspect_ratio);
 
 /// Runs deterministic H3/Tela static prompt checks (CFG=1.0 negative phrases, empty prompt, etc.).
 PromptLintResult lint_h3_prompt(const std::string& prompt, ShotMode mode, double cfg = 1.0);

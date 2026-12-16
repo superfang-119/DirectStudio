@@ -433,7 +433,7 @@ async function launchHeadlessDirectCutMcp() {
               loadedRoom = JSON.parse(readFileSync(args.path, 'utf8'))
               result = { content: [{ type: 'text', text: JSON.stringify({ ok: true, name: args.path }) }], isError: false }
             } else if (name === 'get_project') {
-              const clips = loadedRoom?.clips || []
+              const clips = loadedRoom?.project?.clips || loadedRoom?.clips || []
               result = { content: [{ type: 'text', text: JSON.stringify({ name: 'stub', clips }) }], isError: false }
             }
           }
@@ -895,14 +895,76 @@ async function runSuite(cdp, workspaceDir) {
     `8x_stress=${stressOk} dnsRebind=${rebindRes.status} ${dcDetail}`
   )
 
-  // 12. Zero Console Errors & Zero Uncaught Exceptions
+  // 12. Image Studio Workspace, Model Selector, Resolution Tier & Aspect Ratio
+  await clickSelector('[data-testid="mode-image"]')
+  const imgStudioMounted = await waitFor(() =>
+    evalJson(`(() => {
+      const root = document.querySelector('[data-testid="region-image-studio"]');
+      const sel = document.querySelector('[data-testid="image-model-selector"]');
+      if (!root || !sel) return null;
+      return {
+        hasIdeo: Boolean(document.querySelector('[data-testid="image-model-card-ideogram_4_6"]')),
+        hasH3: Boolean(document.querySelector('[data-testid="image-model-card-h3_image"]')),
+        hasOmni: Boolean(document.querySelector('[data-testid="image-model-card-fasth3_omniref_still"]')),
+        hasCustom: Boolean(document.querySelector('[data-testid="image-model-card-custom"]'))
+      };
+    })()`)
+  , 'image studio mounted')
+
+  await clickSelector('[data-testid="image-model-card-h3_image"]')
+  const h3Selected = await waitFor(() =>
+    evalJson(`document.querySelector('[data-testid="image-model-card-h3_image"]')?.classList.contains('active')`)
+  , 'h3_image selected')
+
+  await clickSelector('[data-testid="res-tier-2k"]')
+  await clickSelector('[data-testid="ratio-16-9"]')
+  const dims2k169 = await waitFor(() =>
+    evalJson(`(() => {
+      const w = Number(document.querySelector('[data-testid="image-width-input"]')?.value || 0);
+      const h = Number(document.querySelector('[data-testid="image-height-input"]')?.value || 0);
+      return (w === 2048 && h === 1152) ? { w, h } : null;
+    })()`)
+  , '2k 16:9 dims 2048x1152')
+
+  await clickSelector('[data-testid="btn-swap-dims"]')
+  const dimsSwapped = await waitFor(() =>
+    evalJson(`(() => {
+      const w = Number(document.querySelector('[data-testid="image-width-input"]')?.value || 0);
+      const h = Number(document.querySelector('[data-testid="image-height-input"]')?.value || 0);
+      return (w === 1152 && h === 2048) ? { w, h } : null;
+    })()`)
+  , 'swapped dims 1152x2048')
+
+  await clickSelector('[data-testid="res-tier-1k"]')
+  await clickSelector('[data-testid="ratio-3-4"]')
+  const dims1k34 = await waitFor(() =>
+    evalJson(`(() => {
+      const w = Number(document.querySelector('[data-testid="image-width-input"]')?.value || 0);
+      const h = Number(document.querySelector('[data-testid="image-height-input"]')?.value || 0);
+      return (w === 896 && h === 1184) ? { w, h } : null;
+    })()`)
+  , '1k 3:4 dims 896x1184')
+
+  await captureWindowPng('05_image_studio_dark.png')
+  await clickSelector('[data-testid="mode-video"]')
+  const videoRestored = await waitFor(() =>
+    evalJson(`Boolean(document.querySelector('[data-testid="region-monitor"]') && document.querySelector('[data-testid="region-storyboard"]'))`)
+  , 'video workspace restored')
+
+  assertCheck(
+    'STUDIO_UI.12_image_studio_models_resolution_and_aspect_ratio',
+    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && imgStudioMounted?.hasOmni && imgStudioMounted?.hasCustom && h3Selected && dims2k169 && dimsSwapped && dims1k34 && videoRestored),
+    `models=OK 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h}`
+  )
+
+  // 13. Zero Console Errors & Zero Uncaught Exceptions
   const zeroErr = consoleErrors.length === 0 && uncaughtExceptions.length === 0
   if (!zeroErr) {
     for (const e of consoleErrors) console.error('  [CONSOLE.ERROR]', e)
     for (const x of uncaughtExceptions) console.error('  [UNCAUGHT]', x)
   }
   assertCheck(
-    'STUDIO_UI.12_zero_console_errors_and_uncaught_exceptions',
+    'STUDIO_UI.13_zero_console_errors_and_uncaught_exceptions',
     zeroErr,
     `exceptions=${uncaughtExceptions.length} consoleErrors=${consoleErrors.length}`
   )

@@ -102,6 +102,14 @@ struct StudioShot {
     std::vector<ShotTake> takes;
     std::optional<std::string> active_take_id;
     std::string notes;
+    // Extended image generation fields (Image Studio)
+    std::string image_model = "ideogram_4_6";
+    std::string custom_checkpoint;
+    std::string lora_path;
+    double lora_strength = 0.75;
+    std::string sampler;
+    double cfg_scale = 0.0;
+    std::string upscale_after = "none"; // none | relayvsr_x2 | seedvr2_7b
     nlohmann::json extra_fields = nlohmann::json::object();
 
     const ShotTake* find_take(const std::string& take_id) const;
@@ -120,6 +128,10 @@ struct TelaConfig {
     std::string ideogram_text_encoder = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\text_encoders\qwen3vl_8b_int8_convrot.safetensors)";
     std::string ideogram_vae = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\vae\flux2-vae.safetensors)";
     std::string ideogram_skin_lora = R"(E:\ai\tela\models\loras\ID46dev_NB3_000001400.safetensors)";
+    // Dedicated H3 Image & OmniRef still checkpoints
+    std::string h3_image_checkpoint = R"(E:\ai\tela\models\diffusion_models\minimax_h3_image_pruned_int8_convrot.safetensors)";
+    std::string h3_image_vae = R"(E:\ai\tela\models\vae\minimax_h3_image_vae_fp16.safetensors)";
+    std::string h3_omniref_checkpoint = R"(E:\ai\tela\models\diffusion_models\fasth3_omniref_8step_pruned_int8_convrot.safetensors)";
     // H3 + LatentUpscaler + Upscalers
     std::string h3_fl2va_checkpoint = "minimax_h3_fl2va_pruned_int8_convrot.safetensors";
     std::string h3_ref2va_checkpoint = "fasth3_omniref_8step_pruned_int8_convrot.safetensors";

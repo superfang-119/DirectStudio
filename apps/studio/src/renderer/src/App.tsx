@@ -3,15 +3,24 @@
 
 import React, { useCallback, useEffect, useState } from 'react'
 import {
+  FALLBACK_IMAGE_MODELS,
+  IMAGE_ASPECT_RATIOS,
+  IMAGE_RESOLUTION_TIERS,
+  resolveImageDimensions,
   type AssetKind,
+  type ImageAspectRatio,
+  type ImageModelId,
+  type ImageResolutionTier,
   type McpStatus,
   type QualityTier,
   type RenderJob,
   type StudioAsset,
   type StudioStateSnapshot,
-  type TelaHardwareStatus
+  type TelaHardwareStatus,
+  type WorkspaceMode
 } from '@shared/studioTypes'
 import { AssetSidebar } from './components/AssetSidebar'
+import { ImageStudioView } from './components/ImageStudioView'
 import { MonitorStage } from './components/MonitorStage'
 import { ShotInspector } from './components/ShotInspector'
 import { StoryboardDock } from './components/StoryboardDock'
@@ -23,6 +32,7 @@ export const App: React.FC = () => {
   const [hwStatus, setHwStatus] = useState<TelaHardwareStatus | null>(null)
   const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, port: 47921, url: '', toolCount: 38 })
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('video')
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null)
 
@@ -32,6 +42,9 @@ export const App: React.FC = () => {
   const [showAboutModal, setShowAboutModal] = useState(false)
   const [genKind, setGenKind] = useState<'character' | 'prop' | 'scene'>('character')
   const [genName, setGenName] = useState('Hero_Portrait')
+  const [genModel, setGenModel] = useState<ImageModelId>('ideogram_4_6')
+  const [genResTier, setGenResTier] = useState<Exclude<ImageResolutionTier, 'custom'>>('1k')
+  const [genRatio, setGenRatio] = useState<ImageAspectRatio>('1:1')
   const [genPrompt, setGenPrompt] = useState('Bright natural daylight portrait, 85mm lens, clean warm background, Kodak Portra 400., skntxtr')
 
   const notify = useCallback((msg: string, err = false) => {
@@ -204,12 +217,14 @@ export const App: React.FC = () => {
       <TopBar
         projectName={project?.name || 'Untitled DirectStudio'}
         projectPath={state?.projectFilePath || ''}
+        workspaceMode={workspaceMode}
         theme={theme}
         canUndo={Boolean(state?.canUndo)}
         canRedo={Boolean(state?.canRedo)}
         busy={busy}
         hwStatus={hwStatus}
         mcpStatus={mcpStatus}
+        onChangeWorkspaceMode={(m) => setWorkspaceMode(m)}
         onNewProject={() => void runAction('new_studio_project', { name: '新建自媒体制片' }, '已新建工程')}
         onOpenProject={() => void handleOpenProject()}
         onSaveProject={() => void handleSaveProject()}
@@ -228,85 +243,146 @@ export const App: React.FC = () => {
         onSendToDirectCut={() => void handleSendToDirectCut()}
       />
 
-      <main className="workspace-main">
-        <AssetSidebar
+      {workspaceMode === 'image' ? (
+        <ImageStudioView
           assets={assets}
           selectedAssetId={uiState?.selectedAssetId || ''}
           hasSelectedShot={Boolean(selectedShot)}
           busy={busy}
+          hwStatus={hwStatus}
           onSelectAsset={(id) => void runAction('set_studio_ui', { selectedAssetId: id }, undefined, false)}
-          onImportAsset={(k) => void handleImportAsset(k)}
-          onOpenGenModal={() => setShowGenModal(true)}
-          onBakeRefMod={(a) => void runAction('bake_refmod', { refAssetId: a.id, name: `rm_${a.name}`, description: a.prompt || a.name }, `RefMod 烘焙完成: ${a.name}`)}
-          onBindShot={(a, role) => void handleBindShot(a, role)}
-          onDeleteAsset={(id) => void runAction('delete_asset', { assetId: id }, '已移除资产')}
-        />
-
-        <MonitorStage
-          shot={selectedShot}
-          busy={busy}
-          leftTakeId={uiState?.leftTakeId || ''}
-          rightTakeId={uiState?.rightTakeId || ''}
-          onSelectTake={(tid) => selectedShot && void runAction('manage_takes', { shotId: selectedShot.id, action: 'set_active', takeId: tid }, undefined, false)}
-          onSetCompareTakes={(l, r) => void runAction('set_studio_ui', { leftTakeId: l, rightTakeId: r }, undefined, false)}
-          onUpscaleTake={(engine) => selectedShot && void runAction('upscale_media', { shotId: selectedShot.id, engine, async: true }, `已入队 ${engine} 隔离超分`, false)}
-          onContactSheet={async () => {
-            if (!selectedShot) return
-            const r = await runAction<{ outputPath: string }>('get_shot_contact_sheet', { shotId: selectedShot.id, cols: 3, rows: 2 })
-            if (r?.outputPath) notify(`3×2 接触表已生成: ${r.outputPath}`)
+          onGenerateImage={async (params) => {
+            const res = await runAction<{ assetId: string; wallSec?: number; peakVram?: string; model?: string }>(
+              'generate_asset_image',
+              params,
+              `AI 生图完成: ${params.name} (${params.model})`
+            )
+            return res
           }}
-          onVerifyQa={async () => {
-            if (!selectedShot) return
-            const r = await runAction<{ pass: boolean; width: number; height: number; avDriftMs: number; decodeXerrorOk: boolean }>('verify_media_qa', { shotId: selectedShot.id })
-            if (r) notify(`QA ${r.pass ? 'PASS' : 'FAIL'} · ${r.width}×${r.height} · Drift=${r.avDriftMs}ms · XError=${r.decodeXerrorOk}`, !r.pass)
+          onUpscaleAsset={async (asset, engine) => {
+            const r = await runAction<{ outputPath: string }>(
+              'upscale_media',
+              { inputPath: asset.filePath, engine, async: false },
+              `已完成 ${engine} 图片超分`
+            )
+            if (r?.outputPath) {
+              const imp = await runAction<{ assetId: string }>(
+                'import_asset',
+                { path: r.outputPath, kind: asset.kind, name: `${asset.name}_${engine}` },
+                `超分图已入库: ${asset.name}_${engine}`
+              )
+              if (imp?.assetId) {
+                await runAction('set_studio_ui', { selectedAssetId: imp.assetId }, undefined, false)
+              }
+            }
+          }}
+          onBakeRefMod={async (a) => {
+            await runAction('bake_refmod', { refAssetId: a.id, name: `rm_${a.name}`, description: a.prompt || a.name }, `RefMod 烘焙完成: ${a.name}`)
+          }}
+          onBindAsFirstFrame={async (a) => {
+            await handleBindShot(a, 'first_frame')
+          }}
+          onCreateShotFromImage={async (a) => {
+            const addRes = await runAction<{ shotId: string }>('add_shot', {
+              title: a.name,
+              mode: 'i2va',
+              width: a.width > 0 ? a.width : 960,
+              height: a.height > 0 ? a.height : 544,
+              frames: 56,
+              prompt: a.prompt || 'Warm sunlit cinematic scene with smooth natural movement and clean ambient sound.'
+            })
+            if (addRes?.shotId) {
+              await runAction('bind_shot_refs', { shotId: addRes.shotId, firstFrameAssetId: a.id }, undefined, false)
+              await runAction('set_studio_ui', { selectedShotId: addRes.shotId }, `已新建 I2VA 镜头并绑定首帧: ${a.name}`, false)
+              setWorkspaceMode('video')
+            }
           }}
           onOpenFolder={(p) => void window.directStudio.openPath(p)}
+          onDeleteAsset={(id) => void runAction('delete_asset', { assetId: id }, '已移除资产')}
         />
+      ) : (
+        <>
+          <main className="workspace-main">
+            <AssetSidebar
+              assets={assets}
+              selectedAssetId={uiState?.selectedAssetId || ''}
+              hasSelectedShot={Boolean(selectedShot)}
+              busy={busy}
+              onSelectAsset={(id) => void runAction('set_studio_ui', { selectedAssetId: id }, undefined, false)}
+              onImportAsset={(k) => void handleImportAsset(k)}
+              onOpenGenModal={() => setShowGenModal(true)}
+              onBakeRefMod={(a) => void runAction('bake_refmod', { refAssetId: a.id, name: `rm_${a.name}`, description: a.prompt || a.name }, `RefMod 烘焙完成: ${a.name}`)}
+              onBindShot={(a, role) => void handleBindShot(a, role)}
+              onDeleteAsset={(id) => void runAction('delete_asset', { assetId: id }, '已移除资产')}
+            />
 
-        <ShotInspector
-          shot={selectedShot}
-          assets={assets}
-          busy={busy}
-          onPatchShot={async (shotId, patch) => { await runAction('update_shot', { shotId, patch }, undefined, false) }}
-          onClearRef={handleClearRef}
-          onRenderDraft={(shotId) => void runAction('render_shot_draft', { shotId, async: true }, '已提交 Draft 草稿渲染队列', false)}
-          onRefineShot={(shotId, tier: QualityTier) => void runAction('refine_shot', { shotId, tier, async: true }, `已提交 ${tier} 精修队列`, false)}
-        />
-      </main>
+            <MonitorStage
+              shot={selectedShot}
+              busy={busy}
+              leftTakeId={uiState?.leftTakeId || ''}
+              rightTakeId={uiState?.rightTakeId || ''}
+              onSelectTake={(tid) => selectedShot && void runAction('manage_takes', { shotId: selectedShot.id, action: 'set_active', takeId: tid }, undefined, false)}
+              onSetCompareTakes={(l, r) => void runAction('set_studio_ui', { leftTakeId: l, rightTakeId: r }, undefined, false)}
+              onUpscaleTake={(engine) => selectedShot && void runAction('upscale_media', { shotId: selectedShot.id, engine, async: true }, `已入队 ${engine} 隔离超分`, false)}
+              onContactSheet={async () => {
+                if (!selectedShot) return
+                const r = await runAction<{ outputPath: string }>('get_shot_contact_sheet', { shotId: selectedShot.id, cols: 3, rows: 2 })
+                if (r?.outputPath) notify(`3×2 接触表已生成: ${r.outputPath}`)
+              }}
+              onVerifyQa={async () => {
+                if (!selectedShot) return
+                const r = await runAction<{ pass: boolean; width: number; height: number; avDriftMs: number; decodeXerrorOk: boolean }>('verify_media_qa', { shotId: selectedShot.id })
+                if (r) notify(`QA ${r.pass ? 'PASS' : 'FAIL'} · ${r.width}×${r.height} · Drift=${r.avDriftMs}ms · XError=${r.decodeXerrorOk}`, !r.pass)
+              }}
+              onOpenFolder={(p) => void window.directStudio.openPath(p)}
+            />
 
-      <StoryboardDock
-        shots={shots}
-        selectedShotId={selectedShot?.id || ''}
-        viewMode={uiState?.viewMode || 'storyboard'}
-        jobs={jobs}
-        busy={busy}
-        onChangeView={(m) => void runAction('set_studio_ui', { viewMode: m }, undefined, false)}
-        onSelectShot={(id) => void runAction('set_studio_ui', { selectedShotId: id }, undefined, false)}
-        onAddShot={async () => {
-          const r = await runAction<{ shotId: string }>('add_shot', {
-            title: `镜头 ${shots.length + 1}`,
-            mode: 'fl2va',
-            frames: 56,
-            prompt: 'Warm sunlit cinematic scene with smooth natural movement and clean ambient sound.'
-          })
-          if (r?.shotId) await runAction('set_studio_ui', { selectedShotId: r.shotId }, undefined, false)
-        }}
-        onDeleteShot={(id) => void runAction('delete_shots', { shotIds: [id] }, '已删除镜头')}
-        onMoveShot={async (id, delta) => {
-          const idx = shots.findIndex((s) => s.id === id)
-          if (idx < 0 || idx + delta < 0 || idx + delta >= shots.length) return
-          const order = shots.map((s) => s.id)
-          const [item] = order.splice(idx, 1)
-          order.splice(idx + delta, 0, item)
-          await runAction('reorder_shots', { orderedShotIds: order })
-        }}
-        onBatchDraft={() => void runAction('batch_render_shots', { tier: 'draft', wait: false }, '已全部加入 Draft 队列', false)}
-        onExportRoughCut={async () => {
-          const r = await runAction<{ outputPath: string; durationSec: number; avDriftMs: number }>('export_rough_cut', {})
-          if (r) notify(`48kHz 粗剪拼装完成 (${r.durationSec.toFixed(2)}s, Drift=${r.avDriftMs}ms): ${r.outputPath}`)
-        }}
-        onCancelJob={(jid) => void runAction('cancel_job', { jobId: jid }, '已取消任务', false)}
-      />
+            <ShotInspector
+              shot={selectedShot}
+              assets={assets}
+              busy={busy}
+              onPatchShot={async (shotId, patch) => { await runAction('update_shot', { shotId, patch }, undefined, false) }}
+              onClearRef={handleClearRef}
+              onRenderDraft={(shotId) => void runAction('render_shot_draft', { shotId, async: true }, '已提交 Draft 草稿渲染队列', false)}
+              onRefineShot={(shotId, tier: QualityTier) => void runAction('refine_shot', { shotId, tier, async: true }, `已提交 ${tier} 精修队列`, false)}
+            />
+          </main>
+
+          <StoryboardDock
+            shots={shots}
+            selectedShotId={selectedShot?.id || ''}
+            viewMode={uiState?.viewMode || 'storyboard'}
+            jobs={jobs}
+            busy={busy}
+            onChangeView={(m) => void runAction('set_studio_ui', { viewMode: m }, undefined, false)}
+            onSelectShot={(id) => void runAction('set_studio_ui', { selectedShotId: id }, undefined, false)}
+            onAddShot={async () => {
+              const r = await runAction<{ shotId: string }>('add_shot', {
+                title: `镜头 ${shots.length + 1}`,
+                mode: 'fl2va',
+                frames: 56,
+                prompt: 'Warm sunlit cinematic scene with smooth natural movement and clean ambient sound.'
+              })
+              if (r?.shotId) await runAction('set_studio_ui', { selectedShotId: r.shotId }, undefined, false)
+            }}
+            onDeleteShot={(id) => void runAction('delete_shots', { shotIds: [id] }, '已删除镜头')}
+            onMoveShot={async (id, delta) => {
+              const idx = shots.findIndex((s) => s.id === id)
+              if (idx < 0 || idx + delta < 0 || idx + delta >= shots.length) return
+              const order = shots.map((s) => s.id)
+              const [item] = order.splice(idx, 1)
+              order.splice(idx + delta, 0, item)
+              await runAction('reorder_shots', { orderedShotIds: order })
+            }}
+            onBatchDraft={() => void runAction('batch_render_shots', { tier: 'draft', wait: false }, '已全部加入 Draft 队列', false)}
+            onExportRoughCut={async () => {
+              const r = await runAction<{ outputPath: string; durationSec: number; avDriftMs: number }>('export_rough_cut', {})
+              if (r) notify(`48kHz 粗剪拼装完成 (${r.durationSec.toFixed(2)}s, Drift=${r.avDriftMs}ms): ${r.outputPath}`)
+            }}
+            onCancelJob={(jid) => void runAction('cancel_job', { jobId: jid }, '已取消任务', false)}
+          />
+        </>
+      )}
 
       {mcpModalConfigs && (
         <div className="modal-backdrop" onClick={() => setMcpModalConfigs(null)}>
@@ -375,10 +451,50 @@ export const App: React.FC = () => {
         <div className="modal-backdrop" onClick={() => setShowGenModal(false)}>
           <div className="modal-card" data-testid="modal-gen" onClick={(e) => e.stopPropagation()}>
             <div className="panel-header">
-              <span className="panel-title">AI 生图建卡 (Ideogram 4.6 dev + Skin LoRA)</span>
-              <button className="btn btn-xs" onClick={() => setShowGenModal(false)}>关闭</button>
+              <span className="panel-title">快速 AI 生图建卡</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className="btn btn-xs btn-purple"
+                  onClick={() => {
+                    setShowGenModal(false)
+                    setWorkspaceMode('image')
+                  }}
+                >
+                  打开完整 AI 绘图台 →
+                </button>
+                <button className="btn btn-xs" onClick={() => setShowGenModal(false)}>关闭</button>
+              </div>
             </div>
             <div className="modal-body">
+              <div className="grid-3">
+                <div className="field">
+                  <label className="field-label">生图模型</label>
+                  <select className="select" data-testid="modal-gen-model" value={genModel} onChange={(e) => setGenModel(e.target.value as ImageModelId)}>
+                    {(hwStatus?.imageModels && hwStatus.imageModels.length > 0 ? hwStatus.imageModels : FALLBACK_IMAGE_MODELS).map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label">分辨率档位</label>
+                  <select className="select" data-testid="modal-gen-res" value={genResTier} onChange={(e) => setGenResTier(e.target.value as Exclude<ImageResolutionTier, 'custom'>)}>
+                    {IMAGE_RESOLUTION_TIERS.map((t) => (
+                      <option key={t.id} value={t.id}>{t.label} ({t.hint})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label">宽高比</label>
+                  <select className="select" data-testid="modal-gen-ratio" value={genRatio} onChange={(e) => setGenRatio(e.target.value as ImageAspectRatio)}>
+                    {IMAGE_ASPECT_RATIOS.map((r) => {
+                      const d = resolveImageDimensions(genResTier, r.id)
+                      return (
+                        <option key={r.id} value={r.id}>{r.label} ({d.width}×{d.height})</option>
+                      )
+                    })}
+                  </select>
+                </div>
+              </div>
               <div className="grid-2">
                 <div className="field">
                   <label className="field-label">三卡分类</label>
@@ -404,18 +520,22 @@ export const App: React.FC = () => {
                   disabled={busy || !genPrompt.trim()}
                   onClick={async () => {
                     setShowGenModal(false)
+                    const dims = resolveImageDimensions(genResTier, genRatio)
                     await runAction('generate_asset_image', {
                       kind: genKind,
                       name: genName || 'Hero_Card',
+                      model: genModel,
+                      resolution: genResTier,
+                      aspectRatio: genRatio,
                       prompt: genPrompt,
-                      width: 1024,
-                      height: 1024,
-                      steps: 8,
+                      width: dims.width,
+                      height: dims.height,
+                      steps: genModel === 'h3_ref2va_still' ? 12 : 8,
                       useSkinLora: true
-                    }, `AI 建卡完成: ${genName}`)
+                    }, `AI 建卡完成: ${genName} (${dims.width}×${dims.height})`)
                   }}
                 >
-                  立即生成 1024×1024 底卡
+                  立即生成 {resolveImageDimensions(genResTier, genRatio).width}×{resolveImageDimensions(genResTier, genRatio).height} 底卡
                 </button>
               </div>
             </div>

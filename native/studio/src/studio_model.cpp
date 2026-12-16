@@ -180,6 +180,13 @@ bool StudioModel::update_shot(const std::string& shot_id, const nlohmann::json& 
     if (patch.contains("generateAudio") && patch.at("generateAudio").is_boolean()) s->generate_audio = patch.at("generateAudio").get<bool>();
     if (patch.contains("dials") && patch.at("dials").is_array())            s->dials = patch.at("dials").get<std::vector<std::string>>();
     if (patch.contains("notes") && patch.at("notes").is_string())           s->notes = patch.at("notes").get<std::string>();
+    if (patch.contains("imageModel") && patch.at("imageModel").is_string()) s->image_model = patch.at("imageModel").get<std::string>();
+    if (patch.contains("customCheckpoint") && patch.at("customCheckpoint").is_string()) s->custom_checkpoint = patch.at("customCheckpoint").get<std::string>();
+    if (patch.contains("loraPath") && patch.at("loraPath").is_string())     s->lora_path = patch.at("loraPath").get<std::string>();
+    if (patch.contains("loraStrength") && patch.at("loraStrength").is_number()) s->lora_strength = patch.at("loraStrength").get<double>();
+    if (patch.contains("sampler") && patch.at("sampler").is_string())       s->sampler = patch.at("sampler").get<std::string>();
+    if (patch.contains("cfgScale") && patch.at("cfgScale").is_number())     s->cfg_scale = patch.at("cfgScale").get<double>();
+    if (patch.contains("upscaleAfter") && patch.at("upscaleAfter").is_string()) s->upscale_after = patch.at("upscaleAfter").get<std::string>();
     project_.sanitize();
     return true;
 }

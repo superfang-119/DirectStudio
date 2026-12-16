@@ -185,6 +185,45 @@ int run_selftest_cmd() {
                  contains_arg(ideo_args, "--checkpoint") &&
                  contains_arg(ideo_args, cfg.ideogram_checkpoint));
 
+        const auto p_2k_169 = resolve_image_preset_dims("2k", "16:9");
+        const auto p_1k_916 = resolve_image_preset_dims("1k", "9:16");
+        const auto p_15k_34 = resolve_image_preset_dims("1.5k", "3:4");
+
+        StudioShot h3_img_shot;
+        h3_img_shot.mode = ShotMode::Image;
+        h3_img_shot.image_model = "h3_image";
+        h3_img_shot.width = p_2k_169.first;
+        h3_img_shot.height = p_2k_169.second;
+        h3_img_shot.prompt = "Sunlit cafe";
+        const auto h3_img_args = build_tela_render_args(h3_img_shot, QualityTier::Draft, cfg, "h3_img.png", {kf});
+
+        StudioShot omni_shot;
+        omni_shot.mode = ShotMode::Image;
+        omni_shot.image_model = "fasth3_omniref_still";
+        omni_shot.prompt = "Match face in warm sunlight";
+        omni_shot.refs = {ShotRefBinding{.asset_id = "kf1", .role = "ref", .size_mode = "match"}};
+        const auto omni_args = build_tela_render_args(omni_shot, QualityTier::Draft, cfg, "omni.png", {kf});
+
+        StudioShot custom_shot;
+        custom_shot.mode = ShotMode::Image;
+        custom_shot.image_model = "custom";
+        custom_shot.custom_checkpoint = "my_custom_ideogram_ckpt.safetensors";
+        custom_shot.upscale_after = "relayvsr_x2";
+        custom_shot.prompt = "Custom test";
+        const auto custom_args = build_tela_render_args(custom_shot, QualityTier::Draft, cfg, "custom.png", {});
+
+        tr.check("compiler.image_multi_model_and_resolution_routing",
+                 p_2k_169.first == 2048 && p_2k_169.second == 1152 &&
+                 p_1k_916.first == 768 && p_1k_916.second == 1344 &&
+                 p_15k_34.first == 1152 && p_15k_34.second == 1536 &&
+                 contains_arg(h3_img_args, cfg.h3_image_checkpoint) &&
+                 contains_arg(h3_img_args, "--image-vae") &&
+                 contains_arg(h3_img_args, "2048x1152") &&
+                 contains_arg(omni_args, cfg.h3_omniref_checkpoint) &&
+                 contains_arg(omni_args, "--ref") &&
+                 contains_arg(custom_args, "my_custom_ideogram_ckpt.safetensors") &&
+                 contains_arg(custom_args, "--upscaler"));
+
         StudioShot vid_shot;
         vid_shot.mode = ShotMode::FL2VA;
         vid_shot.frames = 49;

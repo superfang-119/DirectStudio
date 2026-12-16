@@ -5,6 +5,38 @@ export type AssetKind = 'character' | 'prop' | 'scene' | 'refmod' | 'audio'
 export type ShotMode = 'image' | 't2va' | 'i2va' | 'fl2va' | 'ref2va' | 'upscale_only'
 export type QualityTier = 'draft' | 'balanced_latent_up' | 'native_1080p' | 'refine_7b'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type WorkspaceMode = 'video' | 'image'
+export type ImageModelId =
+  | 'ideogram_4_6'
+  | 'h3_image'
+  | 'fasth3_omniref_still'
+  | 'h3_fl2va_still'
+  | 'h3_ref2va_still'
+  | 'custom'
+export type ImageResolutionTier = '720p' | '1k' | '1.5k' | '2k' | 'custom'
+export type ImageAspectRatio = '1:1' | '16:9' | '9:16' | '3:4' | '4:3' | '2:3' | '3:2' | '21:9'
+
+export interface ImageModelDescriptor {
+  id: ImageModelId
+  label: string
+  family: string
+  defaultSteps: number
+  supportsSkinLora: boolean
+  supportsRefs: boolean
+  description: string
+  checkpointPath: string
+  available: boolean
+}
+
+export interface DiscoveredModelInfo {
+  name: string
+  path: string
+  source?: string
+  family?: string
+  sizeMb?: number
+  canImage?: boolean
+  canVideo?: boolean
+}
 
 export interface StudioAsset {
   id: string
@@ -141,6 +173,9 @@ export interface TelaHardwareStatus {
     smArch: number
   }
   missingComponents: string[]
+  imageModels?: ImageModelDescriptor[]
+  discoveredCheckpoints?: DiscoveredModelInfo[]
+  discoveredLoras?: DiscoveredModelInfo[]
   executionPlan: {
     mode: string
     recommendedVramBudget: string
@@ -177,6 +212,103 @@ export function alignDim32(dim: number): number {
   const clamped = Math.max(64, Math.round(dim))
   return Math.max(64, Math.floor((clamped + 16) / 32) * 32)
 }
+
+export const IMAGE_RESOLUTION_TIERS: Array<{ id: Exclude<ImageResolutionTier, 'custom'>; label: string; hint: string }> = [
+  { id: '720p', label: '720p', hint: '极速预览' },
+  { id: '1k', label: '1K', hint: '标准推荐' },
+  { id: '1.5k', label: '1.5K', hint: '高清精绘' },
+  { id: '2k', label: '2K', hint: '大画幅' }
+]
+
+export const IMAGE_ASPECT_RATIOS: Array<{ id: ImageAspectRatio; label: string; rw: number; rh: number }> = [
+  { id: '1:1', label: '1:1', rw: 1, rh: 1 },
+  { id: '16:9', label: '16:9', rw: 16, rh: 9 },
+  { id: '9:16', label: '9:16', rw: 9, rh: 16 },
+  { id: '3:4', label: '3:4', rw: 3, rh: 4 },
+  { id: '4:3', label: '4:3', rw: 4, rh: 3 },
+  { id: '2:3', label: '2:3', rw: 2, rh: 3 },
+  { id: '3:2', label: '3:2', rw: 3, rh: 2 },
+  { id: '21:9', label: '21:9', rw: 21, rh: 9 }
+]
+
+const IMAGE_PRESET_MATRIX: Record<ImageAspectRatio, Record<Exclude<ImageResolutionTier, 'custom'>, [number, number]>> = {
+  '1:1':  { '720p': [768, 768],   '1k': [1024, 1024], '1.5k': [1344, 1344], '2k': [1536, 1536] },
+  '16:9': { '720p': [1024, 576],  '1k': [1344, 768],  '1.5k': [1792, 1024], '2k': [2048, 1152] },
+  '9:16': { '720p': [576, 1024],  '1k': [768, 1344],  '1.5k': [1024, 1792], '2k': [1152, 2048] },
+  '3:4':  { '720p': [672, 896],   '1k': [896, 1184],  '1.5k': [1152, 1536], '2k': [1344, 1792] },
+  '4:3':  { '720p': [896, 672],   '1k': [1184, 896],  '1.5k': [1536, 1152], '2k': [1792, 1344] },
+  '2:3':  { '720p': [640, 960],   '1k': [832, 1248],  '1.5k': [1088, 1632], '2k': [1248, 1888] },
+  '3:2':  { '720p': [960, 640],   '1k': [1248, 832],  '1.5k': [1632, 1088], '2k': [1888, 1248] },
+  '21:9': { '720p': [1152, 512],  '1k': [1536, 672],  '1.5k': [2048, 896],  '2k': [2304, 992] }
+}
+
+/** Resolves 32px-aligned (width, height) for the selected resolution tier and aspect ratio. */
+export function resolveImageDimensions(
+  tier: ImageResolutionTier,
+  ratio: ImageAspectRatio
+): { width: number; height: number } {
+  const effectiveTier: Exclude<ImageResolutionTier, 'custom'> = tier === 'custom' ? '1k' : tier
+  const pair = IMAGE_PRESET_MATRIX[ratio]?.[effectiveTier] || [1024, 1024]
+  return { width: pair[0], height: pair[1] }
+}
+
+export const FALLBACK_IMAGE_MODELS: ImageModelDescriptor[] = [
+  {
+    id: 'ideogram_4_6',
+    label: 'Ideogram 4.6 dev',
+    family: 'ideogram4',
+    defaultSteps: 8,
+    supportsSkinLora: true,
+    supportsRefs: true,
+    description: '文字排版、写实人像、三卡定妆主力，原生支持 2K 与 Skin LoRA',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'h3_image',
+    label: 'MiniMax H3 Image',
+    family: 'h3',
+    defaultSteps: 8,
+    supportsSkinLora: false,
+    supportsRefs: true,
+    description: 'H3 专用静帧大模型，电影质感光影与后续 H3 视频风格无缝统一',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'fasth3_omniref_still',
+    label: 'FastH3 OmniRef 8-Step',
+    family: 'h3',
+    defaultSteps: 8,
+    supportsSkinLora: false,
+    supportsRefs: true,
+    description: '多参考图锁脸、角色换装与三卡融合静帧（8 步极速收敛）',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'h3_fl2va_still',
+    label: 'H3 FL2VA 视频同源首帧',
+    family: 'h3',
+    defaultSteps: 8,
+    supportsSkinLora: false,
+    supportsRefs: true,
+    description: '首尾帧视频同源静态渲染，确保后续 I2VA/FL2VA 零风格跳变',
+    checkpointPath: '',
+    available: true
+  },
+  {
+    id: 'h3_ref2va_still',
+    label: 'H3 Ref2VA 满血静帧',
+    family: 'h3',
+    defaultSteps: 12,
+    supportsSkinLora: false,
+    supportsRefs: true,
+    description: '高动态主体控制与复杂多参考图构图（推荐 12 步）',
+    checkpointPath: '',
+    available: true
+  }
+]
 
 const BANNED_CFG1_NEGATIVES = [
   'no music',

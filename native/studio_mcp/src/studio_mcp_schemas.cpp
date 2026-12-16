@@ -113,18 +113,27 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "generate_asset_image",
-        "Generate a still reference asset (Character/Prop/Scene) using Tela Ideogram 4.6 dev (with optional LoRA & refs) and register it.",
+        "Generate a still image asset (Character/Prop/Scene) using selectable Tela models (ideogram_4_6, h3_image, fasth3_omniref_still, h3_fl2va_still, h3_ref2va_still, or custom checkpoint), resolution tier, and aspect ratio.",
         {
             {"kind", {{"type", "string"}, {"enum", {"character", "prop", "scene"}}, {"description", "Target 3-card category"}}},
             {"name", prop_str("Asset name")},
             {"prompt", prop_str("Generation prompt")},
-            {"width", prop_int("Width multiple of 32, default 1024")},
-            {"height", prop_int("Height multiple of 32, default 1024")},
-            {"steps", prop_int("Sampling steps (default 8 draft / 12 sharp)")},
+            {"model", {{"type", "string"}, {"enum", {"ideogram_4_6", "h3_image", "fasth3_omniref_still", "h3_fl2va_still", "h3_ref2va_still", "custom"}}, {"description", "Image generation model preset (default ideogram_4_6)"}}},
+            {"customCheckpoint", prop_str("Checkpoint path or filename when model=custom")},
+            {"resolution", {{"type", "string"}, {"enum", {"720p", "1k", "1.5k", "2k"}}, {"description", "Preset resolution tier combined with aspectRatio when width/height omitted"}}},
+            {"aspectRatio", {{"type", "string"}, {"enum", {"1:1", "16:9", "9:16", "3:4", "4:3", "2:3", "3:2", "21:9"}}, {"description", "Aspect ratio preset combined with resolution"}}},
+            {"width", prop_int("Explicit width multiple of 32 (overrides resolution/aspectRatio)")},
+            {"height", prop_int("Explicit height multiple of 32 (overrides resolution/aspectRatio)")},
+            {"steps", prop_int("Sampling steps (default 8, 12 for h3_ref2va_still)")},
             {"seed", prop_int("Deterministic seed")},
-            {"refAssetIds", prop_arr("Optional reference asset IDs")},
-            {"useSkinLora", prop_bool("Attach skin texture LoRA (:fold) if available")},
+            {"sampler", prop_str("Optional sampler (euler|dpmpp_2m|heun|lcm)")},
+            {"cfg", prop_num("Optional CFG guidance scale (default 1.0)")},
+            {"refAssetIds", prop_arr("Optional reference asset IDs (up to 4)")},
+            {"useSkinLora", prop_bool("Attach Ideogram skin texture LoRA (:fold) when loraPath is unset")},
+            {"loraPath", prop_str("Optional custom LoRA path or filename")},
+            {"loraStrength", prop_num("Optional LoRA weight strength (default 0.75)")},
             {"upscaleTier", {{"type", "string"}, {"enum", {"none", "relayvsr_x2", "seedvr2_7b"}}, {"description", "Optional chained pixel upscale"}}},
+            {"upscaler", {{"type", "string"}, {"enum", {"none", "relayvsr_x2", "seedvr2_7b"}}, {"description", "Alias of upscaleTier for chained pixel upscale"}}},
             {"outPath", prop_str("Optional explicit output PNG path")}
         },
         {"kind", "prompt"}));

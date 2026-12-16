@@ -4,12 +4,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  IMAGE_ASPECT_RATIOS,
+  IMAGE_RESOLUTION_TIERS,
   alignDim32,
   alignH3Frames,
   buildAgentMcpConfigs,
   buildMediaUrl,
   detectPromptWarnings,
-  isVideoPath
+  isVideoPath,
+  resolveImageDimensions
 } from '../../../shared/studioTypes.ts'
 
 describe('DirectStudio Renderer Helpers', () => {
@@ -48,5 +51,19 @@ describe('DirectStudio Renderer Helpers', () => {
     assert.equal(values.length, 2)
     assert.ok(values[0].includes('47921/mcp'))
     assert.ok(values[1].includes('--mcp'))
+  })
+
+  it('resolves 32px-aligned image dimensions across all resolution tiers and aspect ratios', () => {
+    assert.deepEqual(resolveImageDimensions('2k', '16:9'), { width: 2048, height: 1152 })
+    assert.deepEqual(resolveImageDimensions('1k', '9:16'), { width: 768, height: 1344 })
+    assert.deepEqual(resolveImageDimensions('1.5k', '3:4'), { width: 1152, height: 1536 })
+    assert.deepEqual(resolveImageDimensions('720p', '21:9'), { width: 1152, height: 512 })
+    for (const tier of IMAGE_RESOLUTION_TIERS) {
+      for (const ratio of IMAGE_ASPECT_RATIOS) {
+        const d = resolveImageDimensions(tier.id, ratio.id)
+        assert.equal(d.width % 32, 0)
+        assert.equal(d.height % 32, 0)
+      }
+    }
   })
 })

@@ -32,7 +32,8 @@
 
 AI video workflows break when asset cards, prompt pitfall checks, VRAM scheduling, multi-take comparison, and NLE handoff live in scattered Python scripts. **DirectStudio** is the AI pre-production & generation companion to **[DirectCut](https://github.com/superfang-119/DirectCut)**, engineered in **C++20 + Node-API v8 + Electron 35 + React 19** so both creators and AI agents share the exact same live workspace.
 
-- 🤖 **38 / 38 Full-Software MCP (`Streamable HTTP :47921/mcp` + `--mcp` Stdio)**: Create projects, generate 3-card assets, bake RefMod weights, compile pitfall-safe prompts, render Draft/Refine takes, run FFmpeg QA, and hand off directly to DirectCut—all protected by atomic batch rollback and HTTP `403` DNS Rebinding defense.
+- 🤖 **38 / 38 Full-Software MCP (`Streamable HTTP :47921/mcp` + `--mcp` Stdio)**: Create projects, generate multi-model 3-card assets, bake RefMod weights, compile pitfall-safe prompts, render Draft/Refine takes, run FFmpeg QA, and hand off directly to DirectCut—all protected by atomic batch rollback and HTTP `403` DNS Rebinding defense.
+- 🎨 **Dedicated AI Image Studio (Multi-Model × Resolution Tiers × 8 Aspect Ratios)**: Switch between Video Production and a 3-column AI Image Darkroom supporting **Ideogram 4.6 dev**, **MiniMax H3 Image**, **FastH3 OmniRef 8-Step**, **H3 FL2VA Still**, **H3 Ref2VA Still**, and **Custom local `.safetensors` checkpoints/LoRAs**, with **720p / 1K / 1.5K / 2K / Custom** resolution tiers, **8 aspect ratios** (`1:1`, `16:9`, `9:16`, `3:4`, `4:3`, `2:3`, `3:2`, `21:9`), one-click upscaling, RefMod baking, and direct `I2VA` shot handoff.
 - ⚡ **Adaptive Tela Orchestration (Preventing `deload` Thrashing)**: Automatically detects GPU capabilities via `tela.exe --doctor` (`high_vram_split_workers` on 48GB+ GPUs to isolate pixel upscalers from resident generators, or adaptive `--vram-budget` streaming on 8–24GB GPUs).
 - 🛡️ **Built-in Prompt & Alignment Guardrails**: Automatically snaps frame counts to the `17k + 5` (`[5, 362]`) grid, aligns dimensions to multiples of 32, strips buggy image presets, and flags negative phrases prohibited under `CFG=1.0` in real time.
 - 🔍 **Draft 544p → Refine 1088p + Side-by-Side Split Wipe**: Iterate fast at 544p, upgrade winning shots via `LatentUp 1088p`, `Native 1088p`, or `SeedVR2 7B`, inspect `3×2` contact sheets, and verify `-xerror` decode & A/V drift (`<= 30 ms`) with bundled LGPL FFmpeg 9.1.
@@ -125,10 +126,10 @@ pnpm dist:win
 
 | Gate | Command | Scope |
 |---|---|---|
-| C++20 Core & MCP Self-Test | `pnpm selftest` | `20/20` (`.dstudio` UTF-8 roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
-| Frontend Unit Tests | `pnpm test:unit` | `4/4` (frame/32px alignment, CFG=1.0 negative detector, media URL & MCP config builder) |
+| C++20 Core & MCP Self-Test | `pnpm selftest` | `21/21` (`.dstudio` UTF-8 roundtrip, multi-model & resolution routing, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
+| Frontend Unit Tests | `pnpm test:unit` | `5/5` (frame/32px alignment, resolution×ratio matrix, CFG=1.0 negative detector, media URL & MCP config builder) |
 | Full MCP + Tela E2E | `pnpm test:mcp` | `38/38` tool coverage (`100%`, zero missing) + Stdio parity |
-| CDP Click-Level UI E2E | `pnpm test:ui` | `12/12` real clicks, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
+| CDP Click-Level UI E2E | `pnpm test:ui` | `13/13` real clicks, Image Studio model/resolution/ratio verification, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
 
 - `native/core/` — Shared lossless `.room` / `.dcut` serialization & verification (`directcut_core_lib`)
 - `native/studio/` — C++20 project state machine, H3/Tela prompt compiler, `TelaRuntime` (`WinHTTP` + `JobObject`), DirectCut bridge

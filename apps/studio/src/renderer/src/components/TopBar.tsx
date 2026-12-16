@@ -2,17 +2,19 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 import React from 'react'
-import type { McpStatus, TelaHardwareStatus } from '@shared/studioTypes'
+import type { McpStatus, TelaHardwareStatus, WorkspaceMode } from '@shared/studioTypes'
 
 interface TopBarProps {
   projectName: string
   projectPath: string
+  workspaceMode: WorkspaceMode
   theme: 'dark' | 'light'
   canUndo: boolean
   canRedo: boolean
   busy: boolean
   hwStatus: TelaHardwareStatus | null
   mcpStatus: McpStatus
+  onChangeWorkspaceMode: (mode: WorkspaceMode) => void
   onNewProject: () => void
   onOpenProject: () => void
   onSaveProject: () => void
@@ -28,12 +30,14 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   projectName,
   projectPath,
+  workspaceMode,
   theme,
   canUndo,
   canRedo,
   busy,
   hwStatus,
   mcpStatus,
+  onChangeWorkspaceMode,
   onNewProject,
   onOpenProject,
   onSaveProject,
@@ -75,6 +79,24 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
         <div className="proj-pill" title={projectPath || '未保存工程'}>
           {projectName || 'Untitled DirectStudio'}
+        </div>
+        <div className="mode-switch" role="tablist" aria-label="工作模式切换">
+          <button
+            className={`mode-switch-btn ${workspaceMode === 'video' ? 'active' : ''}`}
+            data-testid="mode-video"
+            onClick={() => onChangeWorkspaceMode('video')}
+            title="视频分镜与时间线制片台"
+          >
+            🎬 视频制片
+          </button>
+          <button
+            className={`mode-switch-btn ${workspaceMode === 'image' ? 'active' : ''}`}
+            data-testid="mode-image"
+            onClick={() => onChangeWorkspaceMode('image')}
+            title="多模型 AI 图片生成与三卡精绘工作台"
+          >
+            🎨 AI 绘图
+          </button>
         </div>
         <button className="btn btn-xs" onClick={onNewProject} disabled={busy}>新建</button>
         <button className="btn btn-xs" onClick={onOpenProject} disabled={busy}>打开</button>

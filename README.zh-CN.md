@@ -32,7 +32,8 @@
 
 传统 AI 视频工作流往往分散在零碎的脚本、网页端抽卡与手动文件搬运中。**DirectStudio** 作为 **[DirectCut](https://github.com/superfang-119/DirectCut)** 的官方同系列 AI 前期制片工作台，基于 **C++20 + Node-API v8 + Electron 35 + React 19** 构建，让人类导演与外部 AI 智能体在同一块实时画布上协同制片：
 
-- 🤖 **38 / 38 全软件 MCP（Streamable HTTP `:47921/mcp` + `--mcp` Stdio）**：新建工程、三卡生图、RefMod 概念烘焙、提示词门禁编译、Draft/Refine 队列渲染、FFmpeg QA 与送入 DirectCut 全部原生暴露为 MCP 工具，内置批量原子回滚与 HTTP `403` DNS Rebinding 防护。
+- 🤖 **38 / 38 全软件 MCP（Streamable HTTP `:47921/mcp` + `--mcp` Stdio）**：新建工程、多模型三卡生图、RefMod 概念烘焙、提示词门禁编译、Draft/Refine 队列渲染、FFmpeg QA 与送入 DirectCut 全部原生暴露为 MCP 工具，内置批量原子回滚与 HTTP `403` DNS Rebinding 防护。
+- 🎨 **独立 AI 绘图工作台（多模型 × 分辨率档位 × 8 种宽高比）**：顶栏一键切换「🎬 视频制片 / 🎨 AI 绘图」三栏暗房界面，原生支持 **Ideogram 4.6 dev**、**MiniMax H3 Image**、**FastH3 OmniRef 8-Step**、**H3 FL2VA 视频同源首帧**、**H3 Ref2VA 满血静帧** 以及 **本地自定义 `.safetensors` Checkpoint / LoRA**；提供 `720p / 1K / 1.5K / 2K / 自定义` 分辨率档位与 `1:1 / 16:9 / 9:16 / 3:4 / 4:3 / 2:3 / 3:2 / 21:9` 宽高比联动、一键超分与直转 `I2VA` 视频镜头。
 - ⚡ **自适应 Tela 显存隔离调度（防 `deload` 驱逐）**：通过 `tela.exe --doctor` 自动体检硬件；48GB+ 大显存启用 `high_vram_split_workers` 将 PIXEL 超分与常驻生成池物理隔离，8–24GB 显存自动下发串行与 `--vram-budget` 流式策略。
 - 🛡️ **导演提示词防坑编译器**：自动对齐 `17k + 5`（`[5, 362]`）视频帧网格与 32px 分辨率、剔除生图预设 Bug，并在导演检查器实时拦截 `CFG=1.0` 禁用负向词（如 `no music`）。
 - 🔍 **Draft 544p → Refine 1088p + 卷帘对比**：先以 544p 极速抽卡试错，锁定构图后一键升级 `LatentUp 1088p`、`Native 1088p` 或 `SeedVR2 7B` 精修，支持监视器 `Draft vs Refine` 卷帘对比、`3×2` 接触表及 `-xerror` 解码/音画漂移质检。

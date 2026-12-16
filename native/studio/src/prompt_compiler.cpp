@@ -8,6 +8,8 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <iomanip>
+#include <sstream>
 #include <utility>
 
 #include "directcut/room_io.hpp"
@@ -34,8 +36,14 @@ const StudioAsset* find_asset_by_id(const std::vector<StudioAsset>& assets, cons
     return nullptr;
 }
 
+std::string format_decimal_2(double v) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2) << v;
+    return oss.str();
+}
+
 std::string join_lora_strength(const std::string& lora_path, double strength, const std::string& suffix = {}) {
-    std::string out = lora_path + ":" + std::to_string(strength);
+    std::string out = lora_path + ":" + format_decimal_2(strength);
     if (!suffix.empty()) out += ":" + suffix;
     return out;
 }
@@ -59,6 +67,33 @@ int align_dim_32(int dim) {
     const int clamped = std::max(64, dim);
     const int aligned = ((clamped + 16) / 32) * 32;
     return std::max(64, aligned);
+}
+
+std::pair<int, int> resolve_image_preset_dims(const std::string& resolution, const std::string& aspect_ratio) {
+    const std::string r = lower_ascii(resolution);
+    const std::string a = lower_ascii(aspect_ratio);
+    int tier = 1; // 0=720p, 1=1k, 2=1.5k, 3=2k
+    if (r == "720p" || r == "768p" || r == "preview") tier = 0;
+    else if (r == "1.5k" || r == "1536") tier = 2;
+    else if (r == "2k" || r == "2048") tier = 3;
+
+    struct Row { const char* ratio; std::array<std::pair<int, int>, 4> dims; };
+    static const std::array<Row, 8> kMatrix = {{
+        {"1:1",  {{{768, 768},   {1024, 1024}, {1344, 1344}, {1536, 1536}}}},
+        {"16:9", {{{1024, 576},  {1344, 768},  {1792, 1024}, {2048, 1152}}}},
+        {"9:16", {{{576, 1024},  {768, 1344},  {1024, 1792}, {1152, 2048}}}},
+        {"3:4",  {{{672, 896},   {896, 1184},  {1152, 1536}, {1344, 1792}}}},
+        {"4:3",  {{{896, 672},   {1184, 896},  {1536, 1152}, {1792, 1344}}}},
+        {"2:3",  {{{640, 960},   {832, 1248},  {1088, 1632}, {1248, 1888}}}},
+        {"3:2",  {{{960, 640},   {1248, 832},  {1632, 1088}, {1888, 1248}}}},
+        {"21:9", {{{1152, 512},  {1536, 672},  {2048, 896},  {2304, 992}}}}
+    }};
+    for (const auto& row : kMatrix) {
+        if (a == row.ratio) {
+            return row.dims[static_cast<size_t>(tier)];
+        }
+    }
+    return kMatrix[0].dims[static_cast<size_t>(tier)];
 }
 
 PromptLintResult lint_h3_prompt(const std::string& prompt, ShotMode mode, double cfg) {
@@ -123,31 +158,118 @@ std::vector<std::string> build_tela_render_args(
     const std::string budget = !vram_budget_override.empty() ? vram_budget_override : cfg.vram_budget;
 
     if (shot.mode == ShotMode::Image) {
-        // Explicit Ideogram 4.6 dev paths (NEVER use --preset ideogram4.6 due to packaged CLI flag bug)
         const int w = align_dim_32(shot.width > 0 ? shot.width : 1024);
         const int h = align_dim_32(shot.height > 0 ? shot.height : 1024);
-        const int steps = (tier == QualityTier::Draft) ? 8 : std::clamp(shot.steps > 0 ? shot.steps : 12, 6, 28);
+        const std::string model = lower_ascii(shot.image_model.empty() ? "ideogram_4_6" : shot.image_model);
+        const int default_steps = (model == "h3_ref2va_still") ? 12 : 8;
+        const int steps = std::clamp(shot.steps > 0 ? shot.steps : default_steps, 1, 50);
+        const std::string sampler = !shot.sampler.empty() ? shot.sampler : "euler";
+        const std::string cfg_str = (shot.cfg_scale > 0.0) ? format_decimal_2(shot.cfg_scale) : "1.0";
+        const double lora_strength = std::clamp(shot.lora_strength > 0.0 ? shot.lora_strength : 0.75, 0.05, 2.0);
+        const bool suppress_skin_lora = std::find(shot.dials.begin(), shot.dials.end(), "no_skin_lora") != shot.dials.end();
+
+        if (model == "h3_image") {
+            args.insert(args.end(), {
+                "--checkpoint", cfg.h3_image_checkpoint,
+                "--image-vae", cfg.h3_image_vae,
+                "--quant", "dit=int8",
+                "--quant", "text=nvfp4"
+            });
+            if (!shot.lora_path.empty()) {
+                args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
+            }
+        } else if (model == "fasth3_omniref_still") {
+            args.insert(args.end(), {
+                "--checkpoint", cfg.h3_omniref_checkpoint,
+                "--quant", "dit=int8",
+                "--quant", "text=nvfp4",
+                "--audio", "none"
+            });
+            if (!shot.lora_path.empty()) {
+                args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
+            }
+        } else if (model == "h3_fl2va_still") {
+            args.insert(args.end(), {
+                "--checkpoint", cfg.h3_fl2va_checkpoint,
+                "--quant", "dit=int8",
+                "--quant", "text=nvfp4",
+                "--audio", "none"
+            });
+            if (!shot.lora_path.empty()) {
+                args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
+            } else if (!cfg.h3_turbo8_lora.empty()) {
+                args.insert(args.end(), {"--lora", cfg.h3_turbo8_lora + ":1.0"});
+            }
+        } else if (model == "h3_ref2va_still") {
+            args.insert(args.end(), {
+                "--checkpoint", cfg.h3_ref2va_checkpoint,
+                "--quant", "dit=int8",
+                "--quant", "text=nvfp4",
+                "--audio", "none"
+            });
+            if (!shot.lora_path.empty()) {
+                args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
+            }
+        } else if (model == "custom" && !shot.custom_checkpoint.empty()) {
+            const std::string low_ckpt = lower_ascii(shot.custom_checkpoint);
+            args.insert(args.end(), {"--checkpoint", shot.custom_checkpoint});
+            if (low_ckpt.find("ideogram") != std::string::npos) {
+                args.insert(args.end(), {
+                    "--text-encoder", cfg.ideogram_text_encoder,
+                    "--vae", cfg.ideogram_vae,
+                    "--quant", "dit=int8",
+                    "--quant", "text=int8"
+                });
+            } else if (low_ckpt.find("h3_image") != std::string::npos) {
+                args.insert(args.end(), {
+                    "--image-vae", cfg.h3_image_vae,
+                    "--quant", "dit=int8",
+                    "--quant", "text=nvfp4"
+                });
+            } else {
+                args.insert(args.end(), {
+                    "--quant", "dit=int8",
+                    "--quant", "text=nvfp4",
+                    "--audio", "none"
+                });
+            }
+            if (!shot.lora_path.empty()) {
+                args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
+            }
+        } else {
+            // Default: Explicit Ideogram 4.6 dev paths (NEVER use --preset ideogram4.6 due to packaged CLI flag bug)
+            args.insert(args.end(), {
+                "--checkpoint", cfg.ideogram_checkpoint,
+                "--text-encoder", cfg.ideogram_text_encoder,
+                "--vae", cfg.ideogram_vae,
+                "--quant", "dit=int8",
+                "--quant", "text=int8"
+            });
+            if (!shot.lora_path.empty()) {
+                args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
+            } else if (!suppress_skin_lora && !cfg.ideogram_skin_lora.empty() && fs::exists(directcut::utf8_to_path(cfg.ideogram_skin_lora))) {
+                args.insert(args.end(), {"--lora", join_lora_strength(cfg.ideogram_skin_lora, lora_strength, "fold")});
+            }
+        }
 
         args.insert(args.end(), {
-            "--checkpoint", cfg.ideogram_checkpoint,
-            "--text-encoder", cfg.ideogram_text_encoder,
-            "--vae", cfg.ideogram_vae,
             "--steps", std::to_string(steps),
-            "--sampler", "euler",
-            "--cfg", "1.0",
-            "--quant", "dit=int8",
-            "--quant", "text=int8"
+            "--sampler", sampler,
+            "--cfg", cfg_str
         });
-        if (!cfg.ideogram_skin_lora.empty() && fs::exists(directcut::utf8_to_path(cfg.ideogram_skin_lora))) {
-            args.insert(args.end(), {"--lora", cfg.ideogram_skin_lora + ":0.75:fold"});
-        }
+
+        int ref_count = 0;
         for (const auto& b : shot.refs) {
+            if (ref_count >= 4) break;
             if (const auto* a = find_asset_by_id(assets, b.asset_id)) {
                 if (!a->file_path.empty()) {
-                    args.insert(args.end(), {"--ref", a->file_path + ":" + b.size_mode});
+                    const std::string sm = b.size_mode.empty() ? "match" : b.size_mode;
+                    args.insert(args.end(), {"--ref", a->file_path + ":" + sm});
+                    ++ref_count;
                 }
             }
         }
+
         args.insert(args.end(), {
             "--size", std::to_string(w) + "x" + std::to_string(h),
             "--frames", "1",
@@ -155,12 +277,16 @@ std::vector<std::string> build_tela_render_args(
             "--prompt", shot.prompt,
             "--preview", "off"
         });
-        if (tier == QualityTier::Refine7B && !cfg.seedvr2_7b_checkpoint.empty()) {
+
+        const std::string up = lower_ascii(shot.upscale_after);
+        const bool do_7b = (up == "seedvr2_7b") || (up != "relayvsr_x2" && tier == QualityTier::Refine7B);
+        const bool do_rv = (up == "relayvsr_x2") || (up != "seedvr2_7b" && tier == QualityTier::BalancedLatentUp);
+        if (do_7b && !cfg.seedvr2_7b_checkpoint.empty()) {
             args.insert(args.end(), {
                 "--upscaler",
                 build_upscaler_spec(cfg.seedvr2_7b_checkpoint, "x2", cfg.seedvr2_vae, "quant=int8:color-fix=lab:seed=" + std::to_string(shot.seed))
             });
-        } else if (tier == QualityTier::BalancedLatentUp && !cfg.relayvsr_x2_checkpoint.empty()) {
+        } else if (do_rv && !cfg.relayvsr_x2_checkpoint.empty()) {
             args.insert(args.end(), {
                 "--upscaler",
                 build_upscaler_spec(cfg.relayvsr_x2_checkpoint, "x2", cfg.relayvsr_x2_vae, "quant=int8:seed=" + std::to_string(shot.seed))

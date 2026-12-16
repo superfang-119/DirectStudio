@@ -104,6 +104,11 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         const auto hw = runtime_.run_doctor();
         const auto plan = plan_execution(hw);
         const auto workers = runtime_.list_workers();
+        TelaConfig cfg;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            cfg = model_.project().tela_config;
+        }
         nlohmann::json warr = nlohmann::json::array();
         for (const auto& w : workers) {
             warr.push_back({
@@ -115,6 +120,94 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 {"logPath", w.log_path}
             });
         }
+
+        auto is_ckpt_available = [&](const std::string& ckpt_spec) {
+            if (ckpt_spec.empty()) return false;
+            std::error_code ec;
+            if (fs::exists(directcut::utf8_to_path(ckpt_spec), ec)) return true;
+            const std::string fname = directcut::path_to_utf8(directcut::utf8_to_path(ckpt_spec).filename());
+            for (const auto& dc : hw.discovered_checkpoints) {
+                if (dc.name == ckpt_spec || (!fname.empty() && dc.name == fname)) return true;
+                if (dc.name == "Ideogram" && ckpt_spec == cfg.ideogram_checkpoint) return true;
+            }
+            return false;
+        };
+
+        nlohmann::json img_models = nlohmann::json::array({
+            {
+                {"id", "ideogram_4_6"},
+                {"label", "Ideogram 4.6 dev"},
+                {"family", "ideogram4"},
+                {"defaultSteps", 8},
+                {"supportsSkinLora", true},
+                {"supportsRefs", true},
+                {"description", "文字排版、写实人像、三卡定妆主力，原生支持 2K 与 Skin LoRA"},
+                {"checkpointPath", cfg.ideogram_checkpoint},
+                {"available", is_ckpt_available(cfg.ideogram_checkpoint)}
+            },
+            {
+                {"id", "h3_image"},
+                {"label", "MiniMax H3 Image"},
+                {"family", "h3"},
+                {"defaultSteps", 8},
+                {"supportsSkinLora", false},
+                {"supportsRefs", true},
+                {"description", "H3 专用静帧大模型，电影质感光影与后续 H3 视频风格无缝统一"},
+                {"checkpointPath", cfg.h3_image_checkpoint},
+                {"available", is_ckpt_available(cfg.h3_image_checkpoint)}
+            },
+            {
+                {"id", "fasth3_omniref_still"},
+                {"label", "FastH3 OmniRef 8-Step"},
+                {"family", "h3"},
+                {"defaultSteps", 8},
+                {"supportsSkinLora", false},
+                {"supportsRefs", true},
+                {"description", "多参考图锁脸、角色换装与三卡融合静帧（8 步极速收敛）"},
+                {"checkpointPath", cfg.h3_omniref_checkpoint},
+                {"available", is_ckpt_available(cfg.h3_omniref_checkpoint)}
+            },
+            {
+                {"id", "h3_fl2va_still"},
+                {"label", "H3 FL2VA 视频同源首帧"},
+                {"family", "h3"},
+                {"defaultSteps", 8},
+                {"supportsSkinLora", false},
+                {"supportsRefs", true},
+                {"description", "首尾帧视频同源静态渲染，确保后续 I2VA/FL2VA 零风格跳变"},
+                {"checkpointPath", cfg.h3_fl2va_checkpoint},
+                {"available", is_ckpt_available(cfg.h3_fl2va_checkpoint)}
+            },
+            {
+                {"id", "h3_ref2va_still"},
+                {"label", "H3 Ref2VA 满血静帧"},
+                {"family", "h3"},
+                {"defaultSteps", 12},
+                {"supportsSkinLora", false},
+                {"supportsRefs", true},
+                {"description", "高动态主体控制与复杂多参考图构图（推荐 12 步）"},
+                {"checkpointPath", cfg.h3_ref2va_checkpoint},
+                {"available", is_ckpt_available(cfg.h3_ref2va_checkpoint)}
+            }
+        });
+
+        nlohmann::json ckpts_json = nlohmann::json::array();
+        for (const auto& dc : hw.discovered_checkpoints) {
+            ckpts_json.push_back({
+                {"name", dc.name},
+                {"path", dc.path},
+                {"source", dc.source},
+                {"family", dc.family},
+                {"sizeMb", dc.size_mb},
+                {"canImage", dc.can_image},
+                {"canVideo", dc.can_video}
+            });
+        }
+        nlohmann::json loras_json = nlohmann::json::array();
+        for (const auto& lr : hw.discovered_loras) {
+            loras_json.push_back({{"name", lr.name}, {"path", lr.path}});
+        }
+
         return tool_ok({
             {"telaExe", runtime_.config().tela_exe},
             {"telaVersion", hw.tela_version},
@@ -126,6 +219,9 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 {"smArch", hw.sm_arch}
             }},
             {"missingComponents", hw.missing_components},
+            {"imageModels", img_models},
+            {"discoveredCheckpoints", ckpts_json},
+            {"discoveredLoras", loras_json},
             {"executionPlan", {
                 {"mode", plan.mode},
                 {"recommendedVramBudget", plan.recommended_vram_budget},
@@ -249,18 +345,53 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         const std::string prompt = args.value("prompt", "");
         if (prompt.empty()) return tool_error("generate_asset_image requires 'prompt'");
 
+        const std::string model_id = args.value("model", "ideogram_4_6");
+        const std::string custom_ckpt = args.value("customCheckpoint", "");
+        if (model_id == "custom" && custom_ckpt.empty()) {
+            return tool_error("generate_asset_image with model='custom' requires 'customCheckpoint'");
+        }
+
+        const std::string res_tier = args.value("resolution", "");
+        const std::string aspect_ratio = args.value("aspectRatio", "");
+        int target_w = 1024;
+        int target_h = 1024;
+        if (args.contains("width") && args.at("width").is_number_integer()) {
+            target_w = align_dim_32(args.at("width").get<int>());
+        }
+        if (args.contains("height") && args.at("height").is_number_integer()) {
+            target_h = align_dim_32(args.at("height").get<int>());
+        }
+        if (!args.contains("width") && !args.contains("height") && (!res_tier.empty() || !aspect_ratio.empty())) {
+            const auto dims = resolve_image_preset_dims(res_tier.empty() ? "1k" : res_tier, aspect_ratio.empty() ? "1:1" : aspect_ratio);
+            target_w = dims.first;
+            target_h = dims.second;
+        }
+
         StudioShot pseudo;
         pseudo.mode = ShotMode::Image;
+        pseudo.image_model = model_id;
+        pseudo.custom_checkpoint = custom_ckpt;
+        pseudo.lora_path = args.value("loraPath", "");
+        pseudo.lora_strength = args.value("loraStrength", 0.75);
+        pseudo.sampler = args.value("sampler", "");
+        pseudo.cfg_scale = args.value("cfg", 0.0);
         pseudo.prompt = prompt;
-        pseudo.width = align_dim_32(args.value("width", 1024));
-        pseudo.height = align_dim_32(args.value("height", 1024));
-        pseudo.steps = args.value("steps", 8);
+        pseudo.width = target_w;
+        pseudo.height = target_h;
+        const int fallback_steps = (model_id == "h3_ref2va_still") ? 12 : 8;
+        pseudo.steps = args.value("steps", fallback_steps);
         pseudo.seed = args.value("seed", 20261215LL);
 
-        const std::string up_tier = args.value("upscaleTier", "none");
+        std::string up_tier = args.value("upscaleTier", "");
+        if (up_tier.empty()) up_tier = args.value("upscaler", "none");
+        pseudo.upscale_after = up_tier;
         QualityTier tier = QualityTier::Draft;
         if (up_tier == "relayvsr_x2") tier = QualityTier::BalancedLatentUp;
         else if (up_tier == "seedvr2_7b") tier = QualityTier::Refine7B;
+
+        if (!args.value("useSkinLora", true)) {
+            pseudo.dials.push_back("no_skin_lora");
+        }
 
         TelaConfig cfg;
         std::vector<StudioAsset> assets;
@@ -286,7 +417,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         }
 
         const auto render_args = build_tela_render_args(pseudo, tier, cfg, out_path, assets);
-        const ProcessRunResult rr = runtime_.run_render_cli(render_args, log_path, 300, nullptr);
+        const ProcessRunResult rr = runtime_.run_render_cli(render_args, log_path, 360, nullptr);
         if (rr.exit_code != 0 || !fs::exists(directcut::utf8_to_path(out_path))) {
             return tool_error("Tela generate_asset_image failed (rc=" + std::to_string(rr.exit_code) + "). Log: " + log_path + "\n" + rr.error);
         }
@@ -299,6 +430,9 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         asset.prompt = prompt;
         asset.width = pb.ok ? pb.width : pseudo.width;
         asset.height = pb.ok ? pb.height : pseudo.height;
+        asset.tags = {"ai_generated", "model:" + model_id};
+        if (!aspect_ratio.empty()) asset.tags.push_back("ratio:" + aspect_ratio);
+        if (!res_tier.empty()) asset.tags.push_back("res:" + res_tier);
 
         std::string asset_id;
         {
@@ -309,9 +443,13 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             {"ok", true},
             {"assetId", asset_id},
             {"outputPath", out_path},
+            {"model", model_id},
+            {"steps", pseudo.steps},
+            {"seed", pseudo.seed},
             {"width", asset.width},
             {"height", asset.height},
             {"wallSec", rr.wall_sec},
+            {"peakVram", rr.perf.peak_vram},
             {"perf", {{"dit", rr.perf.dit_s}, {"vae", rr.perf.vae_s}, {"peakVram", rr.perf.peak_vram}}}
         });
     }
