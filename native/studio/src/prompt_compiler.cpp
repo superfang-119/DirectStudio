@@ -12,6 +12,16 @@
 #include <sstream>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "directcut/room_io.hpp"
 
 namespace fs = std::filesystem;
@@ -55,7 +65,191 @@ std::string build_upscaler_spec(const std::string& ckpt, const std::string& scal
     return spec;
 }
 
+std::string read_env_utf8(const char* name) {
+#ifdef _WIN32
+    if (!name) return {};
+    const int wn = MultiByteToWideChar(CP_UTF8, 0, name, -1, nullptr, 0);
+    if (wn <= 1) return {};
+    std::wstring wname(static_cast<size_t>(wn), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, wname.data(), wn);
+    const DWORD len = GetEnvironmentVariableW(wname.c_str(), nullptr, 0);
+    if (len == 0) return {};
+    std::wstring wval(static_cast<size_t>(len), L'\0');
+    const DWORD got = GetEnvironmentVariableW(wname.c_str(), wval.data(), len);
+    if (got == 0) return {};
+    wval.resize(got);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, wval.data(), static_cast<int>(wval.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wval.data(), static_cast<int>(wval.size()), out.data(), n, nullptr, nullptr);
+    return out;
+#else
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string{};
+#endif
+}
+
+std::string quant_label_from_dit(const std::string& q) {
+    if (q == "bf16") return "BF16";
+    if (q == "nvfp4") return "NVFP4";
+    if (q == "w4a8") return "W4A8";
+    if (q == "int4") return "INT4";
+    return "INT8";
+}
+
+std::string find_first_existing_model_file(
+    const std::string& explicit_path,
+    const std::vector<std::string>& roots,
+    const std::vector<std::string>& subdirs,
+    const std::vector<std::string>& filenames) {
+    std::error_code ec;
+    if (!explicit_path.empty()) {
+        const fs::path ep = directcut::utf8_to_path(explicit_path);
+        if (fs::exists(ep, ec) && fs::is_regular_file(ep, ec)) {
+            return explicit_path;
+        }
+        ec.clear();
+    }
+    for (const auto& root : roots) {
+        if (root.empty()) continue;
+        const fs::path rp = directcut::utf8_to_path(root);
+        if (!fs::exists(rp, ec)) {
+            ec.clear();
+            continue;
+        }
+        for (const auto& sub : subdirs) {
+            for (const auto& fn : filenames) {
+                const fs::path cand = sub.empty() ? (rp / directcut::utf8_to_path(fn))
+                                                  : (rp / directcut::utf8_to_path(sub) / directcut::utf8_to_path(fn));
+                if (fs::exists(cand, ec) && fs::is_regular_file(cand, ec)) {
+                    return directcut::path_to_utf8(cand);
+                }
+                ec.clear();
+            }
+        }
+    }
+    return {};
+}
+
 } // namespace
+
+std::string infer_dit_quant_from_filename(const std::string& path) {
+    const std::string low = lower_ascii(path);
+    if (low.find("nvfp4") != std::string::npos) return "nvfp4";
+    if (low.find("w4a8") != std::string::npos)  return "w4a8";
+    if (low.find("int4") != std::string::npos)  return "int4";
+    if (low.find("bf16") != std::string::npos)  return "bf16";
+    if (low.find("int8") != std::string::npos)  return "int8";
+    return "int8";
+}
+
+std::string infer_text_quant_from_filename(const std::string& path) {
+    const std::string low = lower_ascii(path);
+    if (low.find("nvfp4") != std::string::npos) return "nvfp4";
+    if (low.find("w4a8") != std::string::npos)  return "w4a8";
+    if (low.find("int4") != std::string::npos)  return "int4";
+    if (low.find("int8") != std::string::npos)  return "int8";
+    return "auto";
+}
+
+ResolvedImageModelBundle resolve_image_model_bundle(const std::string& model_id, const TelaConfig& cfg) {
+    ResolvedImageModelBundle out;
+    out.model_id = lower_ascii(model_id);
+
+    std::vector<std::string> roots;
+    auto push_root = [&](const std::string& r) {
+        if (r.empty()) return;
+        for (const auto& ex : roots) {
+            if (ex == r) return;
+        }
+        roots.push_back(r);
+    };
+    push_root(read_env_utf8("TELA_MODELS"));
+    push_root(read_env_utf8("COMFYUI_MODELS"));
+    push_root(cfg.models_dir);
+    push_root(cfg.comfyui_models_dir);
+
+    if (out.model_id == "h3_image") {
+        out.checkpoint_path = find_first_existing_model_file(
+            cfg.h3_image_checkpoint,
+            roots,
+            {"diffusion_models", "diffusion_models/H3", "diffusion_models/MiniMax"},
+            {
+                "minimax_h3_image_pruned_int8_convrot.safetensors",
+                "minimax_h3_image_pruned_nvfp4.safetensors",
+                "minimax_h3_image_pruned_w4a8.safetensors",
+                "minimax_h3_image_pruned_bf16.safetensors"
+            });
+        out.text_encoder_path = find_first_existing_model_file(
+            "",
+            roots,
+            {"text_encoders"},
+            {
+                "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+                "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+                "qwen3vl_32b_minimax_h3_bf16.safetensors"
+            });
+        out.vae_path = find_first_existing_model_file(
+            cfg.h3_image_vae,
+            roots,
+            {"vae"},
+            {"minimax_h3_image_vae_fp16.safetensors"});
+
+        if (out.checkpoint_path.empty()) {
+            out.missing_files.push_back("diffusion_models/minimax_h3_image_pruned_(int8_convrot|bf16|w4a8|nvfp4).safetensors");
+        }
+        if (out.text_encoder_path.empty()) {
+            out.missing_files.push_back("text_encoders/qwen3vl_32b_minimax_h3_(int8_convrot|nvfp4_awq|bf16).safetensors");
+        }
+        if (out.vae_path.empty()) {
+            out.missing_files.push_back("vae/minimax_h3_image_vae_fp16.safetensors");
+        }
+        out.dit_quant = infer_dit_quant_from_filename(out.checkpoint_path.empty() ? cfg.h3_image_checkpoint : out.checkpoint_path);
+        out.text_quant = infer_text_quant_from_filename(out.text_encoder_path);
+        out.detected_quant_label = quant_label_from_dit(out.dit_quant);
+        return out;
+    }
+
+    // Default: ideogram_4_6 (ideogram-ai/Ideogram-4.6-dev-Comfy)
+    out.model_id = "ideogram_4_6";
+    out.checkpoint_path = find_first_existing_model_file(
+        cfg.ideogram_checkpoint,
+        roots,
+        {"diffusion_models", "diffusion_models/Ideogram", "diffusion_models/ideogram"},
+        {
+            "ideogram_4.6_int8_convrot.safetensors",
+            "ideogram_4.6_bf16.safetensors",
+            "ideogram_4.6_dev_bf16.safetensors",
+            "ideogram_4.6_dev_int8_convrot.safetensors"
+        });
+    out.text_encoder_path = find_first_existing_model_file(
+        cfg.ideogram_text_encoder,
+        roots,
+        {"text_encoders"},
+        {
+            "qwen3vl_8b_int8_convrot.safetensors",
+            "qwen3vl_8b_bf16.safetensors"
+        });
+    out.vae_path = find_first_existing_model_file(
+        cfg.ideogram_vae,
+        roots,
+        {"vae"},
+        {"flux2-vae.safetensors"});
+
+    if (out.checkpoint_path.empty()) {
+        out.missing_files.push_back("diffusion_models/ideogram_4.6_(int8_convrot|bf16).safetensors");
+    }
+    if (out.text_encoder_path.empty()) {
+        out.missing_files.push_back("text_encoders/qwen3vl_8b_(int8_convrot|bf16).safetensors");
+    }
+    if (out.vae_path.empty()) {
+        out.missing_files.push_back("vae/flux2-vae.safetensors");
+    }
+    out.dit_quant = infer_dit_quant_from_filename(out.checkpoint_path.empty() ? cfg.ideogram_checkpoint : out.checkpoint_path);
+    out.text_quant = infer_text_quant_from_filename(out.text_encoder_path.empty() ? cfg.ideogram_text_encoder : out.text_encoder_path);
+    out.detected_quant_label = quant_label_from_dit(out.dit_quant);
+    return out;
+}
 
 int align_h3_frames(int frames) {
     const int clamped = std::clamp(frames, 5, 362);
@@ -169,12 +363,18 @@ std::vector<std::string> build_tela_render_args(
         const bool suppress_skin_lora = std::find(shot.dials.begin(), shot.dials.end(), "no_skin_lora") != shot.dials.end();
 
         if (model == "h3_image") {
+            const auto bundle = resolve_image_model_bundle("h3_image", cfg);
+            const std::string ckpt = !bundle.checkpoint_path.empty() ? bundle.checkpoint_path : cfg.h3_image_checkpoint;
+            const std::string vae = !bundle.vae_path.empty() ? bundle.vae_path : cfg.h3_image_vae;
             args.insert(args.end(), {
-                "--checkpoint", cfg.h3_image_checkpoint,
-                "--image-vae", cfg.h3_image_vae,
-                "--quant", "dit=int8",
-                "--quant", "text=nvfp4"
+                "--checkpoint", ckpt,
+                "--image-vae", vae,
+                "--quant", "dit=" + bundle.dit_quant,
+                "--quant", "text=" + (bundle.text_quant.empty() ? "nvfp4" : bundle.text_quant)
             });
+            if (!bundle.text_encoder_path.empty()) {
+                args.insert(args.end(), {"--text-encoder", bundle.text_encoder_path});
+            }
             if (!shot.lora_path.empty()) {
                 args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});
             }
@@ -212,24 +412,30 @@ std::vector<std::string> build_tela_render_args(
             }
         } else if (model == "custom" && !shot.custom_checkpoint.empty()) {
             const std::string low_ckpt = lower_ascii(shot.custom_checkpoint);
+            const std::string dit_q = infer_dit_quant_from_filename(shot.custom_checkpoint);
             args.insert(args.end(), {"--checkpoint", shot.custom_checkpoint});
             if (low_ckpt.find("ideogram") != std::string::npos) {
+                const auto bundle = resolve_image_model_bundle("ideogram_4_6", cfg);
                 args.insert(args.end(), {
-                    "--text-encoder", cfg.ideogram_text_encoder,
-                    "--vae", cfg.ideogram_vae,
-                    "--quant", "dit=int8",
-                    "--quant", "text=int8"
+                    "--text-encoder", !bundle.text_encoder_path.empty() ? bundle.text_encoder_path : cfg.ideogram_text_encoder,
+                    "--vae", !bundle.vae_path.empty() ? bundle.vae_path : cfg.ideogram_vae,
+                    "--quant", "dit=" + dit_q,
+                    "--quant", "text=" + bundle.text_quant
                 });
             } else if (low_ckpt.find("h3_image") != std::string::npos) {
+                const auto bundle = resolve_image_model_bundle("h3_image", cfg);
                 args.insert(args.end(), {
-                    "--image-vae", cfg.h3_image_vae,
-                    "--quant", "dit=int8",
-                    "--quant", "text=nvfp4"
+                    "--image-vae", !bundle.vae_path.empty() ? bundle.vae_path : cfg.h3_image_vae,
+                    "--quant", "dit=" + dit_q,
+                    "--quant", "text=" + bundle.text_quant
                 });
+                if (!bundle.text_encoder_path.empty()) {
+                    args.insert(args.end(), {"--text-encoder", bundle.text_encoder_path});
+                }
             } else {
                 args.insert(args.end(), {
-                    "--quant", "dit=int8",
-                    "--quant", "text=nvfp4",
+                    "--quant", "dit=" + dit_q,
+                    "--quant", "text=auto",
                     "--audio", "none"
                 });
             }
@@ -238,12 +444,16 @@ std::vector<std::string> build_tela_render_args(
             }
         } else {
             // Default: Explicit Ideogram 4.6 dev paths (NEVER use --preset ideogram4.6 due to packaged CLI flag bug)
+            const auto bundle = resolve_image_model_bundle("ideogram_4_6", cfg);
+            const std::string ckpt = !bundle.checkpoint_path.empty() ? bundle.checkpoint_path : cfg.ideogram_checkpoint;
+            const std::string te = !bundle.text_encoder_path.empty() ? bundle.text_encoder_path : cfg.ideogram_text_encoder;
+            const std::string vae = !bundle.vae_path.empty() ? bundle.vae_path : cfg.ideogram_vae;
             args.insert(args.end(), {
-                "--checkpoint", cfg.ideogram_checkpoint,
-                "--text-encoder", cfg.ideogram_text_encoder,
-                "--vae", cfg.ideogram_vae,
-                "--quant", "dit=int8",
-                "--quant", "text=int8"
+                "--checkpoint", ckpt,
+                "--text-encoder", te,
+                "--vae", vae,
+                "--quant", "dit=" + bundle.dit_quant,
+                "--quant", "text=" + bundle.text_quant
             });
             if (!shot.lora_path.empty()) {
                 args.insert(args.end(), {"--lora", join_lora_strength(shot.lora_path, lora_strength)});

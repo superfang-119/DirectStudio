@@ -31,6 +31,29 @@ struct ServePayloadResult {
     nlohmann::json payload = nlohmann::json::object();
 };
 
+struct ResolvedImageModelBundle {
+    std::string model_id;
+    std::string checkpoint_path;
+    std::string text_encoder_path;
+    std::string vae_path;
+    std::string dit_quant = "int8";
+    std::string text_quant = "auto";
+    std::string detected_quant_label = "INT8";
+    std::vector<std::string> missing_files;
+
+    bool available() const { return !checkpoint_path.empty() && missing_files.empty(); }
+};
+
+/// Infers `--quant dit=<type>` (`bf16|int8|w4a8|nvfp4|int4`) from checkpoint filename.
+std::string infer_dit_quant_from_filename(const std::string& path);
+
+/// Infers `--quant text=<type>` (`auto|int8|w4a8|nvfp4|int4`) from text encoder filename.
+std::string infer_text_quant_from_filename(const std::string& path);
+
+/// Scans TELA_MODELS / COMFYUI_MODELS / TelaConfig directories for official
+/// MiniMax-H3-Image and Ideogram-4.6-dev-Comfy multi-precision checkpoints, encoders, and VAEs.
+ResolvedImageModelBundle resolve_image_model_bundle(const std::string& model_id, const TelaConfig& cfg);
+
 /// Aligns H3 video frame count to the valid `17k + 5` grid inside [5, 362].
 int align_h3_frames(int frames);
 

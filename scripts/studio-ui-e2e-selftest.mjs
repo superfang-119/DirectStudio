@@ -895,7 +895,7 @@ async function runSuite(cdp, workspaceDir) {
     `8x_stress=${stressOk} dnsRebind=${rebindRes.status} ${dcDetail}`
   )
 
-  // 12. Image Studio Workspace, Model Selector, Resolution Tier & Aspect Ratio
+  // 12. Image Studio Workspace, Dual Primary Models, Extra Toggle, Resolution Tier & Aspect Ratio
   await clickSelector('[data-testid="mode-image"]')
   const imgStudioMounted = await waitFor(() =>
     evalJson(`(() => {
@@ -904,12 +904,16 @@ async function runSuite(cdp, workspaceDir) {
       if (!root || !sel) return null;
       return {
         hasIdeo: Boolean(document.querySelector('[data-testid="image-model-card-ideogram_4_6"]')),
-        hasH3: Boolean(document.querySelector('[data-testid="image-model-card-h3_image"]')),
-        hasOmni: Boolean(document.querySelector('[data-testid="image-model-card-fasth3_omniref_still"]')),
-        hasCustom: Boolean(document.querySelector('[data-testid="image-model-card-custom"]'))
+        hasH3: Boolean(document.querySelector('[data-testid="image-model-card-h3_image"]'))
       };
     })()`)
-  , 'image studio mounted')
+  , 'image studio mounted with dual primary models')
+
+  await clickSelector('[data-testid="btn-toggle-extra-models"]')
+  const extraVisible = await waitFor(() =>
+    evalJson(`Boolean(document.querySelector('[data-testid="image-model-card-fasth3_omniref_still"]') && document.querySelector('[data-testid="image-model-card-custom"]'))`)
+  , 'extra models expanded')
+  await clickSelector('[data-testid="btn-toggle-extra-models"]')
 
   await clickSelector('[data-testid="image-model-card-h3_image"]')
   const h3Selected = await waitFor(() =>
@@ -953,8 +957,8 @@ async function runSuite(cdp, workspaceDir) {
 
   assertCheck(
     'STUDIO_UI.12_image_studio_models_resolution_and_aspect_ratio',
-    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && imgStudioMounted?.hasOmni && imgStudioMounted?.hasCustom && h3Selected && dims2k169 && dimsSwapped && dims1k34 && videoRestored),
-    `models=OK 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h}`
+    Boolean(imgStudioMounted?.hasIdeo && imgStudioMounted?.hasH3 && extraVisible && h3Selected && dims2k169 && dimsSwapped && dims1k34 && videoRestored),
+    `dualPrimary=OK extraToggle=${extraVisible} 2k_16:9=${dims2k169?.w}x${dims2k169?.h} swap=${dimsSwapped?.w}x${dimsSwapped?.h} 1k_3:4=${dims1k34?.w}x${dims1k34?.h}`
   )
 
   // 13. Zero Console Errors & Zero Uncaught Exceptions

@@ -133,33 +133,53 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             return false;
         };
 
+        const auto ideo_bundle = resolve_image_model_bundle("ideogram_4_6", cfg);
+        const auto h3_img_bundle = resolve_image_model_bundle("h3_image", cfg);
+
         nlohmann::json img_models = nlohmann::json::array({
             {
                 {"id", "ideogram_4_6"},
                 {"label", "Ideogram 4.6 dev"},
                 {"family", "ideogram4"},
+                {"primary", true},
+                {"repoUrl", "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy"},
+                {"supportedVariants", {"int8_convrot", "bf16"}},
+                {"detectedQuant", ideo_bundle.detected_quant_label},
                 {"defaultSteps", 8},
                 {"supportsSkinLora", true},
                 {"supportsRefs", true},
-                {"description", "文字排版、写实人像、三卡定妆主力，原生支持 2K 与 Skin LoRA"},
-                {"checkpointPath", cfg.ideogram_checkpoint},
-                {"available", is_ckpt_available(cfg.ideogram_checkpoint)}
+                {"description", "官方 9.3B 文字排版、精准局部重绘与写实人像主力模型（需 Qwen3-VL-8B + FLUX.2 VAE）"},
+                {"checkpointPath", !ideo_bundle.checkpoint_path.empty() ? ideo_bundle.checkpoint_path : cfg.ideogram_checkpoint},
+                {"resolvedCheckpoint", ideo_bundle.checkpoint_path},
+                {"resolvedTextEncoder", ideo_bundle.text_encoder_path},
+                {"resolvedVae", ideo_bundle.vae_path},
+                {"missingFiles", ideo_bundle.missing_files},
+                {"available", ideo_bundle.available()}
             },
             {
                 {"id", "h3_image"},
-                {"label", "MiniMax H3 Image"},
+                {"label", "MiniMax-H3-Image"},
                 {"family", "h3"},
+                {"primary", true},
+                {"repoUrl", "https://huggingface.co/Comfy-Org/MiniMax-H3-Image"},
+                {"supportedVariants", {"int8_convrot", "bf16", "w4a8", "nvfp4"}},
+                {"detectedQuant", h3_img_bundle.detected_quant_label},
                 {"defaultSteps", 8},
                 {"supportsSkinLora", false},
                 {"supportsRefs", true},
-                {"description", "H3 专用静帧大模型，电影质感光影与后续 H3 视频风格无缝统一"},
-                {"checkpointPath", cfg.h3_image_checkpoint},
-                {"available", is_ckpt_available(cfg.h3_image_checkpoint)}
+                {"description", "官方 33.1B 原生高分辨率（最高 16MP）文生图与多图编辑主力模型（需 Qwen3-VL-32B + H3 Image VAE）"},
+                {"checkpointPath", !h3_img_bundle.checkpoint_path.empty() ? h3_img_bundle.checkpoint_path : cfg.h3_image_checkpoint},
+                {"resolvedCheckpoint", h3_img_bundle.checkpoint_path},
+                {"resolvedTextEncoder", h3_img_bundle.text_encoder_path},
+                {"resolvedVae", h3_img_bundle.vae_path},
+                {"missingFiles", h3_img_bundle.missing_files},
+                {"available", h3_img_bundle.available()}
             },
             {
                 {"id", "fasth3_omniref_still"},
                 {"label", "FastH3 OmniRef 8-Step"},
                 {"family", "h3"},
+                {"primary", false},
                 {"defaultSteps", 8},
                 {"supportsSkinLora", false},
                 {"supportsRefs", true},
@@ -171,6 +191,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 {"id", "h3_fl2va_still"},
                 {"label", "H3 FL2VA 视频同源首帧"},
                 {"family", "h3"},
+                {"primary", false},
                 {"defaultSteps", 8},
                 {"supportsSkinLora", false},
                 {"supportsRefs", true},
@@ -182,6 +203,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 {"id", "h3_ref2va_still"},
                 {"label", "H3 Ref2VA 满血静帧"},
                 {"family", "h3"},
+                {"primary", false},
                 {"defaultSteps", 12},
                 {"supportsSkinLora", false},
                 {"supportsRefs", true},

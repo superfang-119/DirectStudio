@@ -224,6 +224,16 @@ int run_selftest_cmd() {
                  contains_arg(custom_args, "my_custom_ideogram_ckpt.safetensors") &&
                  contains_arg(custom_args, "--upscaler"));
 
+        const auto ideo_bundle = resolve_image_model_bundle("ideogram_4_6", cfg);
+        const auto h3_bundle = resolve_image_model_bundle("h3_image", cfg);
+        tr.check("compiler.hf_official_variants_auto_quant",
+                 infer_dit_quant_from_filename("minimax_h3_image_pruned_bf16.safetensors") == "bf16" &&
+                 infer_dit_quant_from_filename("minimax_h3_image_pruned_w4a8.safetensors") == "w4a8" &&
+                 infer_dit_quant_from_filename("minimax_h3_image_pruned_nvfp4.safetensors") == "nvfp4" &&
+                 infer_dit_quant_from_filename("ideogram_4.6_int8_convrot.safetensors") == "int8" &&
+                 ideo_bundle.available() && h3_bundle.available() &&
+                 ideo_bundle.missing_files.empty() && h3_bundle.missing_files.empty());
+
         StudioShot vid_shot;
         vid_shot.mode = ShotMode::FL2VA;
         vid_shot.frames = 49;

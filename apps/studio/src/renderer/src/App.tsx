@@ -470,9 +470,27 @@ export const App: React.FC = () => {
                 <div className="field">
                   <label className="field-label">生图模型</label>
                   <select className="select" data-testid="modal-gen-model" value={genModel} onChange={(e) => setGenModel(e.target.value as ImageModelId)}>
-                    {(hwStatus?.imageModels && hwStatus.imageModels.length > 0 ? hwStatus.imageModels : FALLBACK_IMAGE_MODELS).map((m) => (
-                      <option key={m.id} value={m.id}>{m.label}</option>
-                    ))}
+                    {(() => {
+                      const list = hwStatus?.imageModels && hwStatus.imageModels.length > 0 ? hwStatus.imageModels : FALLBACK_IMAGE_MODELS
+                      const primaryList = list.filter((m) => m.primary !== false && (m.id === 'ideogram_4_6' || m.id === 'h3_image'))
+                      const extraList = list.filter((m) => !primaryList.includes(m))
+                      return (
+                        <>
+                          <optgroup label="官方开源生图主力模型">
+                            {primaryList.map((m) => (
+                              <option key={m.id} value={m.id}>{m.label}{m.detectedQuant ? ` (${m.detectedQuant})` : ''}</option>
+                            ))}
+                          </optgroup>
+                          {extraList.length > 0 && (
+                            <optgroup label="扩展 / 视频同源静帧">
+                              {extraList.map((m) => (
+                                <option key={m.id} value={m.id}>{m.label}</option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </>
+                      )
+                    })()}
                   </select>
                 </div>
                 <div className="field">

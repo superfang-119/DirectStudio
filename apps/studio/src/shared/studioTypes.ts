@@ -20,11 +20,19 @@ export interface ImageModelDescriptor {
   id: ImageModelId
   label: string
   family: string
+  primary?: boolean
+  repoUrl?: string
+  supportedVariants?: string[]
+  detectedQuant?: string
   defaultSteps: number
   supportsSkinLora: boolean
   supportsRefs: boolean
   description: string
   checkpointPath: string
+  resolvedCheckpoint?: string
+  resolvedTextEncoder?: string
+  resolvedVae?: string
+  missingFiles?: string[]
   available: boolean
 }
 
@@ -257,21 +265,29 @@ export const FALLBACK_IMAGE_MODELS: ImageModelDescriptor[] = [
     id: 'ideogram_4_6',
     label: 'Ideogram 4.6 dev',
     family: 'ideogram4',
+    primary: true,
+    repoUrl: 'https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy',
+    supportedVariants: ['int8_convrot', 'bf16'],
+    detectedQuant: 'INT8',
     defaultSteps: 8,
     supportsSkinLora: true,
     supportsRefs: true,
-    description: '文字排版、写实人像、三卡定妆主力，原生支持 2K 与 Skin LoRA',
+    description: '官方 9.3B 文字排版、精准局部重绘与写实人像主力模型（需 Qwen3-VL-8B + FLUX.2 VAE）',
     checkpointPath: '',
     available: true
   },
   {
     id: 'h3_image',
-    label: 'MiniMax H3 Image',
+    label: 'MiniMax-H3-Image',
     family: 'h3',
+    primary: true,
+    repoUrl: 'https://huggingface.co/Comfy-Org/MiniMax-H3-Image',
+    supportedVariants: ['int8_convrot', 'bf16', 'w4a8', 'nvfp4'],
+    detectedQuant: 'INT8',
     defaultSteps: 8,
     supportsSkinLora: false,
     supportsRefs: true,
-    description: 'H3 专用静帧大模型，电影质感光影与后续 H3 视频风格无缝统一',
+    description: '官方 33.1B 原生高分辨率（最高 16MP）文生图与多图编辑主力模型（需 Qwen3-VL-32B + H3 Image VAE）',
     checkpointPath: '',
     available: true
   },
@@ -279,6 +295,7 @@ export const FALLBACK_IMAGE_MODELS: ImageModelDescriptor[] = [
     id: 'fasth3_omniref_still',
     label: 'FastH3 OmniRef 8-Step',
     family: 'h3',
+    primary: false,
     defaultSteps: 8,
     supportsSkinLora: false,
     supportsRefs: true,
@@ -290,6 +307,7 @@ export const FALLBACK_IMAGE_MODELS: ImageModelDescriptor[] = [
     id: 'h3_fl2va_still',
     label: 'H3 FL2VA 视频同源首帧',
     family: 'h3',
+    primary: false,
     defaultSteps: 8,
     supportsSkinLora: false,
     supportsRefs: true,
@@ -301,6 +319,7 @@ export const FALLBACK_IMAGE_MODELS: ImageModelDescriptor[] = [
     id: 'h3_ref2va_still',
     label: 'H3 Ref2VA 满血静帧',
     family: 'h3',
+    primary: false,
     defaultSteps: 12,
     supportsSkinLora: false,
     supportsRefs: true,

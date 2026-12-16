@@ -138,6 +138,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const [upscaler, setUpscaler] = useState<'none' | 'relayvsr_x2' | 'seedvr2_7b'>('none')
   const [refAssetIds, setRefAssetIds] = useState<string[]>([])
 
+  const [showExtraModels, setShowExtraModels] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [zoomActual, setZoomActual] = useState(false)
   const [lastMeta, setLastMeta] = useState<{ model: string; wallSec: number; peakVram: string } | null>(null)
@@ -266,38 +267,96 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
         </div>
 
         <div className="panel-body">
-          {/* 1. Model Selector */}
+          {/* 1. Model Selector (Dual Official Image Models + Expandable Extra) */}
           <div className="field">
             <div className="field-label">
-              <span>选择生图模型</span>
+              <span>主力生图模型 (官方开源)</span>
               <span style={{ color: activeModel.available ? 'var(--green)' : 'var(--amber)' }}>
-                {activeModel.available ? '● 本地就绪' : '○ 需检查路径'}
+                {activeModel.available ? '● 本地就绪' : '○ 缺少文件'}
               </span>
             </div>
-            <div className="model-grid" data-testid="image-model-selector">
-              {models.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  data-testid={`image-model-card-${m.id}`}
-                  className={`model-card ${modelId === m.id ? 'active' : ''}`}
-                  onClick={() => applyModelSelection(m.id)}
-                  title={m.description}
-                >
-                  <div className="model-card-top">
-                    <span className="model-card-title">{m.label}</span>
-                    <span className={`model-dot ${m.available ? 'ok' : 'warn'}`} />
-                  </div>
-                  <div className="model-card-sub">
-                    <span>{m.family.toUpperCase()}</span>
-                    <span>{m.defaultSteps}步</span>
-                  </div>
-                </button>
-              ))}
+            <div className="primary-model-grid" data-testid="image-model-selector">
+              {models
+                .filter((m) => m.id === 'ideogram_4_6' || m.id === 'h3_image')
+                .map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`image-model-card-${m.id}`}
+                    className={`primary-model-card ${modelId === m.id ? 'active' : ''}`}
+                    onClick={() => applyModelSelection(m.id)}
+                    title={m.description}
+                  >
+                    <div className="model-card-top">
+                      <span className="model-card-title">{m.label}</span>
+                      <span className={`model-dot ${m.available ? 'ok' : 'warn'}`} />
+                    </div>
+                    <div className="model-card-sub">
+                      <span className="quant-pill">{m.detectedQuant || 'INT8'}</span>
+                      <span>{m.defaultSteps}步</span>
+                    </div>
+                  </button>
+                ))}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-1)', lineHeight: 1.45, marginTop: 4 }}>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn btn-xs"
+                data-testid="btn-toggle-extra-models"
+                onClick={() => setShowExtraModels(!showExtraModels)}
+              >
+                {showExtraModels ? '▾ 收起扩展模型' : '▸ 扩展模型与自定义权重'}
+              </button>
+              {activeModel.repoUrl && (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => window.directStudio.openPath(activeModel.repoUrl!)}
+                  title={activeModel.repoUrl}
+                >
+                  HuggingFace 仓库 ↗
+                </button>
+              )}
+            </div>
+
+            {showExtraModels && (
+              <div className="model-grid" style={{ marginTop: 6 }}>
+                {models
+                  .filter((m) => m.id !== 'ideogram_4_6' && m.id !== 'h3_image')
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-testid={`image-model-card-${m.id}`}
+                      className={`model-card ${modelId === m.id ? 'active' : ''}`}
+                      onClick={() => applyModelSelection(m.id)}
+                      title={m.description}
+                    >
+                      <div className="model-card-top">
+                        <span className="model-card-title">{m.label}</span>
+                        <span className={`model-dot ${m.available ? 'ok' : 'warn'}`} />
+                      </div>
+                      <div className="model-card-sub">
+                        <span>{m.family.toUpperCase()}</span>
+                        <span>{m.defaultSteps}步</span>
+                      </div>
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            <div style={{ fontSize: 11, color: 'var(--text-1)', lineHeight: 1.45, marginTop: 5 }}>
               {activeModel.description}
             </div>
+            {activeModel.missingFiles && activeModel.missingFiles.length > 0 && (
+              <div className="missing-box" data-testid="model-missing-box">
+                <div><b>缺少模型组件（请放入 TELA_MODELS / COMFYUI_MODELS）：</b></div>
+                {activeModel.missingFiles.map((mf) => (
+                  <div key={mf}>• {mf}</div>
+                ))}
+              </div>
+            )}
           </div>
 
           {modelId === 'custom' && (
@@ -430,9 +489,9 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
             </div>
           </div>
 
-          {resolutionTier === '2k' && modelId !== 'ideogram_4_6' && modelId !== 'custom' && (
+          {resolutionTier === '2k' && (modelId === 'fasth3_omniref_still' || modelId === 'h3_fl2va_still' || modelId === 'h3_ref2va_still') && (
             <div style={{ fontSize: 11, color: 'var(--amber)', marginBottom: 8, lineHeight: 1.4 }}>
-              💡 提示：H3 静帧模型推荐先 1K 出图再配链式超分，结构更稳且速度更快。
+              💡 提示：视频同源静帧推荐先 1K 出图再配链式超分，结构更稳且速度更快。
             </div>
           )}
 
