@@ -1,0 +1,31 @@
+{
+  "name": "@directcut/studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DirectStudio Electron Desktop Application (Tela AI Video Production Workbench)",
+  "author": "方知微 (@superfang119)",
+  "license": "GPL-3.0-or-later",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "pnpm run test:unit",
+    "test:unit": "node --test --experimental-strip-types src/renderer/src/__tests__/studio.test.ts"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^35.2.0",
+    "electron-vite": "^3.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

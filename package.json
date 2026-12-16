@@ -1,0 +1,51 @@
+{
+  "name": "directstudio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Open-source local-first C++20 AI video production studio powered by Tela — 38-tool MCP, 3-card assets, Draft->1088p Refine, and lossless DirectCut .room handoff",
+  "author": "方知微 (@superfang119)",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/superfang-119/DirectStudio.git"
+  },
+  "scripts": {
+    "deps:native": "pwsh -File scripts/fetch-deps.ps1",
+    "build:native": "cmake -S native -B native/build-studio -A x64 -DDIRECTSTUDIO_BUILD_CLI=ON -DDIRECTSTUDIO_BUILD_ADDON=OFF && cmake --build native/build-studio --config Release --target directstudio-cli -j 4",
+    "build:addon": "cmake-js compile -d native -O native/build-studio-addon --CDDIRECTSTUDIO_BUILD_CLI=OFF --CDDIRECTSTUDIO_BUILD_ADDON=ON",
+    "selftest": "native\\build-studio\\studio_cli\\Release\\directstudio-cli.exe --selftest",
+    "doctor": "native\\build-studio\\studio_cli\\Release\\directstudio-cli.exe --doctor",
+    "dev": "pnpm --filter @directcut/studio dev",
+    "typecheck": "pnpm --filter @directcut/studio typecheck",
+    "test:unit": "pnpm --filter @directcut/studio test:unit",
+    "build": "pnpm --filter @directcut/studio build",
+    "icon": "node scripts/make-studio-icon.mjs",
+    "test:mcp": "node scripts/studio-mcp-e2e-selftest.mjs",
+    "test:ui": "node scripts/studio-ui-e2e-selftest.mjs",
+    "release:dry-run": "node scripts/studio-release.mjs --dry-run",
+    "dist:win": "node scripts/make-studio-icon.mjs && npx --yes electron-builder --config electron-builder.yml --projectDir apps/studio --win nsis portable && node scripts/studio-release.mjs --emit-metadata --dist-dir dist-studio",
+    "studio:build:native": "pnpm run build:native",
+    "studio:build:addon": "pnpm run build:addon",
+    "studio:selftest": "pnpm run selftest",
+    "studio:doctor": "pnpm run doctor",
+    "studio:dev": "pnpm run dev",
+    "studio:typecheck": "pnpm run typecheck",
+    "studio:test:unit": "pnpm run test:unit",
+    "studio:build": "pnpm run build",
+    "studio:icon": "pnpm run icon",
+    "studio:test:mcp": "pnpm run test:mcp",
+    "studio:test:ui": "pnpm run test:ui",
+    "studio:release:dry-run": "pnpm run release:dry-run",
+    "studio:dist:win": "pnpm run dist:win"
+  },
+  "devDependencies": {
+    "cmake-js": "^8.0.0",
+    "node-addon-api": "^8.5.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

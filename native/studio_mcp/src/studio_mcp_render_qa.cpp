@@ -1,0 +1,921 @@
+// Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
+// Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
+
+#include "directstudio/studio_mcp_engine.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <sstream>
+#include <thread>
+
+#include "directcut/room_io.hpp"
+#include "directstudio/directcut_bridge.hpp"
+#include "directstudio/prompt_compiler.hpp"
+
+namespace fs = std::filesystem;
+
+namespace directstudio {
+
+namespace {
+
+double parse_peak_vram_gib(const std::string& raw) {
+    if (raw.empty()) return 0.0;
+    try {
+        std::string num;
+        for (char c : raw) {
+            if ((c >= '0' && c <= '9') || c == '.') num.push_back(c);
+            else if (!num.empty()) break;
+        }
+        return num.empty() ? 0.0 : std::stod(num);
+    } catch (...) {
+        return 0.0;
+    }
+}
+
+std::string sanitize_filename_token(const std::string& s) {
+    std::string out;
+    for (unsigned char c : s) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out.empty() ? "item" : out;
+}
+
+std::string make_unique_stem(const std::string& prefix) {
+    const std::string uid = directcut::generate_uuid();
+    return sanitize_filename_token(prefix) + "_" + uid.substr(0, 8);
+}
+
+nlohmann::json job_to_json(const RenderJobRecord& j) {
+    return {
+        {"jobId", j.job_id},
+        {"shotId", j.shot_id},
+        {"label", j.label},
+        {"tier", to_string(j.tier)},
+        {"status", to_string(j.status)},
+        {"outputPath", j.output_path},
+        {"logPath", j.log_path},
+        {"wallSec", j.wall_sec},
+        {"error", j.error},
+        {"perf", {
+            {"load", j.perf.load_s},
+            {"enc", j.perf.enc_s},
+            {"dit", j.perf.dit_s},
+            {"vae", j.perf.vae_s},
+            {"total", j.perf.total_s},
+            {"peakVram", j.perf.peak_vram},
+            {"deloadDetected", j.perf.deload_detected}
+        }}
+    };
+}
+
+} // namespace
+
+void StudioMcpEngine::on_render_job_completed(const RenderJobRecord& rec) {
+    if (rec.status != JobStatus::Completed || rec.shot_id.empty()) return;
+    const MediaProbeInfo pb = probe_media_file(rec.output_path, false);
+
+    ShotTake tk;
+    tk.tier = rec.tier;
+    tk.output_path = rec.output_path;
+    tk.wall_sec = rec.wall_sec;
+    tk.peak_vram_gib = parse_peak_vram_gib(rec.perf.peak_vram);
+    tk.engine_summary = rec.perf.raw_line;
+    if (pb.ok) {
+        tk.width = pb.width;
+        tk.height = pb.height;
+        tk.frames = pb.nb_frames;
+        tk.duration_sec = pb.duration_sec;
+        tk.has_audio = pb.has_audio;
+    }
+
+    std::lock_guard<std::mutex> lk(mu_);
+    if (const auto* s = model_.project().find_shot(rec.shot_id)) {
+        tk.seed = s->seed;
+        model_.add_take(rec.shot_id, std::move(tk), true);
+    }
+}
+
+std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std::string& name, const nlohmann::json& args) {
+    // 1. Hardware & Tela Workers (2 of 6 in module 1)
+    if (name == "get_hardware_and_tela_status") {
+        const auto hw = runtime_.run_doctor();
+        const auto plan = plan_execution(hw);
+        const auto workers = runtime_.list_workers();
+        nlohmann::json warr = nlohmann::json::array();
+        for (const auto& w : workers) {
+            warr.push_back({
+                {"workerId", w.worker_id},
+                {"modelLabel", w.model_label},
+                {"port", w.port},
+                {"running", w.running},
+                {"ready", w.ready},
+                {"logPath", w.log_path}
+            });
+        }
+        return tool_ok({
+            {"telaExe", runtime_.config().tela_exe},
+            {"telaVersion", hw.tela_version},
+            {"gpu", {
+                {"ok", hw.ok},
+                {"name", hw.gpu_name},
+                {"totalVramMiB", hw.total_vram_mib},
+                {"freeVramMiB", hw.free_vram_mib},
+                {"smArch", hw.sm_arch}
+            }},
+            {"missingComponents", hw.missing_components},
+            {"executionPlan", {
+                {"mode", plan.mode},
+                {"recommendedVramBudget", plan.recommended_vram_budget},
+                {"allowConcurrentServeAndUpscale", plan.allow_concurrent_serve_and_upscale},
+                {"allowPixelUpscalerInServe", plan.allow_pixel_upscaler_in_serve},
+                {"rationale", plan.rationale}
+            }},
+            {"workers", warr},
+            {"error", hw.error}
+        });
+    }
+
+    if (name == "manage_tela_workers") {
+        const std::string action = args.value("action", "list");
+        if (action == "list") {
+            const auto ws = runtime_.list_workers();
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& w : ws) {
+                arr.push_back({
+                    {"workerId", w.worker_id},
+                    {"modelLabel", w.model_label},
+                    {"port", w.port},
+                    {"running", w.running},
+                    {"ready", w.ready},
+                    {"logPath", w.log_path}
+                });
+            }
+            return tool_ok({{"ok", true}, {"workers", arr}});
+        }
+        if (action == "stop_all") {
+            runtime_.stop_all_workers();
+            return tool_ok({{"ok", true}, {"action", "stop_all"}});
+        }
+        const std::string wid = args.value("workerId", "default_worker");
+        if (action == "stop") {
+            const bool stopped = runtime_.stop_serve_worker(wid);
+            return tool_ok({{"ok", true}, {"workerId", wid}, {"stopped", stopped}});
+        }
+        if (action == "start") {
+            const std::string preset = args.value("preset", "ideogram");
+            TelaConfig cfg;
+            std::string log_path;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                cfg = model_.project().tela_config;
+                log_path = resolve_work_path(make_unique_stem("serve_" + wid) + ".log", "logs");
+            }
+            const int port = args.value("port", cfg.default_serve_port);
+            std::vector<std::string> sargs;
+            if (preset == "ideogram") {
+                sargs = {
+                    "--checkpoint", cfg.ideogram_checkpoint,
+                    "--text-encoder", cfg.ideogram_text_encoder,
+                    "--vae", cfg.ideogram_vae,
+                    "--quant", "dit=int8",
+                    "--quant", "text=int8",
+                    "--preload-codecs", "on"
+                };
+                if (!cfg.ideogram_skin_lora.empty() && fs::exists(directcut::utf8_to_path(cfg.ideogram_skin_lora))) {
+                    sargs.insert(sargs.end(), {"--lora", cfg.ideogram_skin_lora + ":0.75:fold"});
+                }
+            } else if (preset == "h3_fl2va") {
+                sargs = {
+                    "--checkpoint", cfg.h3_fl2va_checkpoint,
+                    "--lora", cfg.h3_turbo4_lora + ":1.0",
+                    "--quant", "dit=int8",
+                    "--quant", "text=nvfp4",
+                    "--quant", "vae-video-enc=fp16",
+                    "--preload-codecs", "on"
+                };
+            } else if (args.contains("serveArgs") && args.at("serveArgs").is_array()) {
+                sargs = args.at("serveArgs").get<std::vector<std::string>>();
+            } else {
+                return tool_error("manage_tela_workers start: invalid preset or missing serveArgs");
+            }
+
+            std::string err;
+            if (!runtime_.start_serve_worker(wid, preset, port, sargs, "directstudio_local", log_path, err)) {
+                return tool_error(err);
+            }
+            // Wait up to 90s for /health ready
+            bool ready = false;
+            nlohmann::json last_health;
+            for (int i = 0; i < 90; ++i) {
+                const auto hr = http_get("http://127.0.0.1:" + std::to_string(port) + "/health", {}, 1500);
+                if (hr.ok()) {
+                    try {
+                        last_health = nlohmann::json::parse(hr.body);
+                        if (last_health.value("status", "") == "ok" && last_health.value("ready", true)) {
+                            ready = true;
+                            break;
+                        }
+                    } catch (...) {
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+            if (!ready) {
+                runtime_.stop_serve_worker(wid);
+                return tool_error("tela serve worker timed out waiting for /health ready. Check log: " + log_path);
+            }
+            return tool_ok({
+                {"ok", true},
+                {"workerId", wid},
+                {"preset", preset},
+                {"port", port},
+                {"ready", true},
+                {"health", last_health},
+                {"logPath", log_path}
+            });
+        }
+        return tool_error("Unknown manage_tela_workers action: " + action);
+    }
+
+    // 2. Real Still Generation, RefMod Baking & Frame Inspection (3 of 7 in module 2)
+    if (name == "generate_asset_image") {
+        const std::string kind_s = args.value("kind", "character");
+        const auto ak = parse_asset_kind(kind_s);
+        if (!ak.has_value()) return tool_error("Invalid asset kind: " + kind_s);
+
+        const std::string prompt = args.value("prompt", "");
+        if (prompt.empty()) return tool_error("generate_asset_image requires 'prompt'");
+
+        StudioShot pseudo;
+        pseudo.mode = ShotMode::Image;
+        pseudo.prompt = prompt;
+        pseudo.width = align_dim_32(args.value("width", 1024));
+        pseudo.height = align_dim_32(args.value("height", 1024));
+        pseudo.steps = args.value("steps", 8);
+        pseudo.seed = args.value("seed", 20261215LL);
+
+        const std::string up_tier = args.value("upscaleTier", "none");
+        QualityTier tier = QualityTier::Draft;
+        if (up_tier == "relayvsr_x2") tier = QualityTier::BalancedLatentUp;
+        else if (up_tier == "seedvr2_7b") tier = QualityTier::Refine7B;
+
+        TelaConfig cfg;
+        std::vector<StudioAsset> assets;
+        std::string out_path;
+        std::string log_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            cfg = model_.project().tela_config;
+            assets = model_.project().assets;
+            if (!args.value("useSkinLora", true)) {
+                cfg.ideogram_skin_lora.clear();
+            }
+            if (args.contains("refAssetIds") && args.at("refAssetIds").is_array()) {
+                for (const auto& rid : args.at("refAssetIds")) {
+                    if (rid.is_string()) {
+                        pseudo.refs.push_back(ShotRefBinding{.asset_id = rid.get<std::string>(), .role = "ref", .size_mode = "match"});
+                    }
+                }
+            }
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("asset_" + kind_s) + ".png", "assets") : resolve_work_path(req_out, "assets");
+            log_path = out_path + ".log";
+        }
+
+        const auto render_args = build_tela_render_args(pseudo, tier, cfg, out_path, assets);
+        const ProcessRunResult rr = runtime_.run_render_cli(render_args, log_path, 300, nullptr);
+        if (rr.exit_code != 0 || !fs::exists(directcut::utf8_to_path(out_path))) {
+            return tool_error("Tela generate_asset_image failed (rc=" + std::to_string(rr.exit_code) + "). Log: " + log_path + "\n" + rr.error);
+        }
+
+        const MediaProbeInfo pb = probe_media_file(out_path, false);
+        StudioAsset asset;
+        asset.kind = *ak;
+        asset.name = args.value("name", make_unique_stem(kind_s));
+        asset.file_path = out_path;
+        asset.prompt = prompt;
+        asset.width = pb.ok ? pb.width : pseudo.width;
+        asset.height = pb.ok ? pb.height : pseudo.height;
+
+        std::string asset_id;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            asset_id = model_.add_asset(asset);
+        }
+        return tool_ok({
+            {"ok", true},
+            {"assetId", asset_id},
+            {"outputPath", out_path},
+            {"width", asset.width},
+            {"height", asset.height},
+            {"wallSec", rr.wall_sec},
+            {"perf", {{"dit", rr.perf.dit_s}, {"vae", rr.perf.vae_s}, {"peakVram", rr.perf.peak_vram}}}
+        });
+    }
+
+    if (name == "bake_refmod") {
+        const std::string ref_id = args.value("refAssetId", "");
+        const std::string label = args.value("name", "");
+        if (ref_id.empty() || label.empty()) return tool_error("bake_refmod requires 'refAssetId' and 'name'");
+
+        std::string ref_path;
+        std::string out_path;
+        std::string log_path;
+        TelaConfig cfg;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            const auto* a = model_.project().find_asset(ref_id);
+            if (!a || a->file_path.empty()) return tool_error("Reference asset not found or missing filePath: " + ref_id);
+            ref_path = a->file_path;
+            cfg = model_.project().tela_config;
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty()
+                ? resolve_work_path(make_unique_stem("refmod_" + label) + ".safetensors", "refmods")
+                : resolve_work_path(req_out, "refmods");
+            log_path = out_path + ".log";
+        }
+
+        std::vector<std::string> rargs = {
+            "__RAW_SUBCOMMAND__",
+            "refmod",
+            "--ref", ref_path,
+            "--name", label,
+            "-o", out_path
+        };
+        if (args.contains("description") && args.at("description").is_string() && !args.at("description").get<std::string>().empty()) {
+            rargs.insert(rargs.end(), {"--description", args.at("description").get<std::string>()});
+        }
+        if (args.contains("conceptType") && args.at("conceptType").is_string() && !args.at("conceptType").get<std::string>().empty()) {
+            rargs.insert(rargs.end(), {"--concept", args.at("conceptType").get<std::string>()});
+        }
+        if (args.contains("retention") && args.at("retention").is_number()) {
+            rargs.insert(rargs.end(), {"--retention", std::to_string(args.at("retention").get<double>())});
+        }
+
+        const ProcessRunResult rr = runtime_.run_render_cli(rargs, log_path, 180, nullptr);
+        if (rr.exit_code != 0 || !fs::exists(directcut::utf8_to_path(out_path))) {
+            return tool_error("tela refmod failed (rc=" + std::to_string(rr.exit_code) + "). Log: " + log_path + "\n" + rr.output);
+        }
+
+        StudioAsset rma;
+        rma.kind = AssetKind::RefMod;
+        rma.name = label;
+        rma.file_path = ref_path;
+        rma.refmod_path = out_path;
+        rma.prompt = args.value("description", "");
+
+        std::string new_id;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            new_id = model_.add_asset(rma);
+        }
+        return tool_ok({
+            {"ok", true},
+            {"assetId", new_id},
+            {"refmodPath", out_path},
+            {"fileBytes", fs::file_size(directcut::utf8_to_path(out_path))},
+            {"wallSec", rr.wall_sec}
+        });
+    }
+
+    if (name == "inspect_asset_frame") {
+        std::string in_path = args.value("path", "");
+        std::string out_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (in_path.empty() && args.contains("assetId") && args.at("assetId").is_string()) {
+                if (const auto* a = model_.project().find_asset(args.at("assetId").get<std::string>())) {
+                    in_path = a->file_path;
+                }
+            }
+            if (in_path.empty() && args.contains("shotId") && args.at("shotId").is_string()) {
+                if (const auto* s = model_.project().find_shot(args.at("shotId").get<std::string>())) {
+                    if (const auto* t = s->resolved_take()) in_path = t->output_path;
+                }
+            }
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("inspect") + ".png", "qa") : resolve_work_path(req_out, "qa");
+        }
+        if (in_path.empty() || !fs::exists(directcut::utf8_to_path(in_path))) {
+            return tool_error("inspect_asset_frame: input file not found: " + in_path);
+        }
+        const MediaProbeInfo pb = probe_media_file(in_path, false);
+        double t_sec = args.contains("timeSec") && args.at("timeSec").is_number()
+            ? args.at("timeSec").get<double>()
+            : (pb.duration_sec > 0.2 ? pb.duration_sec * 0.5 : 0.0);
+        t_sec = std::max(0.0, t_sec);
+
+        const fs::path op = directcut::utf8_to_path(out_path);
+        if (op.has_parent_path()) {
+            std::error_code ec;
+            fs::create_directories(op.parent_path(), ec);
+        }
+        std::vector<std::string> fargs = {"-y"};
+        if (t_sec > 0.01 && pb.nb_frames > 1) {
+            fargs.insert(fargs.end(), {"-ss", std::to_string(t_sec)});
+        }
+        fargs.insert(fargs.end(), {"-i", in_path, "-vframes", "1", out_path});
+        const ProcessRunResult fr = run_external_process(resolve_ffmpeg_executable(), fargs, {}, {}, 30, nullptr);
+        if (fr.exit_code != 0 || !fs::exists(op)) {
+            return tool_error("FFmpeg inspect_asset_frame failed: " + fr.output);
+        }
+        const MediaProbeInfo out_pb = probe_media_file(out_path, false);
+        return tool_ok({
+            {"ok", true},
+            {"inputPath", in_path},
+            {"outputPath", out_path},
+            {"timeSec", t_sec},
+            {"width", out_pb.width},
+            {"height", out_pb.height}
+        });
+    }
+
+    // 3. Render, Refine, Upscale & Job Queue (8 of 8 in module 4)
+    if (name == "lint_h3_prompt") {
+        const std::string prompt = args.value("prompt", "");
+        const std::string mode_s = args.value("mode", "fl2va");
+        const auto m = parse_shot_mode(mode_s).value_or(ShotMode::FL2VA);
+        const double cfg = args.value("cfg", 1.0);
+        const auto lr = lint_h3_prompt(prompt, m, cfg);
+
+        nlohmann::json issues = nlohmann::json::array();
+        for (const auto& iss : lr.issues) {
+            issues.push_back({
+                {"severity", iss.severity},
+                {"rule", iss.rule},
+                {"message", iss.message},
+                {"suggestion", iss.suggestion}
+            });
+        }
+        nlohmann::json out = {{"ok", lr.ok}, {"issues", issues}};
+        if (args.contains("frames") && args.at("frames").is_number_integer()) {
+            out["alignedFrames"] = align_h3_frames(args.at("frames").get<int>());
+        }
+        if (args.contains("width") && args.at("width").is_number_integer()) {
+            out["alignedWidth"] = align_dim_32(args.at("width").get<int>());
+        }
+        if (args.contains("height") && args.at("height").is_number_integer()) {
+            out["alignedHeight"] = align_dim_32(args.at("height").get<int>());
+        }
+        return tool_ok(out);
+    }
+
+    if (name == "render_shot_draft" || name == "refine_shot") {
+        const std::string shot_id = args.value("shotId", "");
+        const bool is_async = args.value("async", false);
+        const std::string vram_ov = args.value("vramBudget", "");
+
+        QualityTier tier = (name == "render_shot_draft") ? QualityTier::Draft : QualityTier::BalancedLatentUp;
+        if (name == "refine_shot" && args.contains("tier") && args.at("tier").is_string()) {
+            if (auto q = parse_quality_tier(args.at("tier").get<std::string>())) tier = *q;
+            else return tool_error("Invalid refine tier: " + args.at("tier").get<std::string>());
+        }
+
+        StudioShot shot;
+        TelaConfig cfg;
+        std::vector<StudioAsset> assets;
+        std::string out_path;
+        std::string log_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            const auto* s = model_.project().find_shot(shot_id);
+            if (!s) return tool_error("Shot not found: " + shot_id);
+            shot = *s;
+            cfg = model_.project().tela_config;
+            assets = model_.project().assets;
+            const std::string ext = (shot.mode == ShotMode::Image) ? ".png" : ".mp4";
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty()
+                ? resolve_work_path(make_unique_stem(shot.code + "_" + to_string(tier)) + ext, "renders")
+                : resolve_work_path(req_out, "renders");
+            log_path = out_path + ".log";
+        }
+
+        const auto lr = lint_h3_prompt(shot.prompt, shot.mode, 1.0);
+        if (!lr.ok) {
+            return tool_error("Prompt lint failed before render: " + lr.issues[0].message);
+        }
+        const auto render_args = build_tela_render_args(shot, tier, cfg, out_path, assets, vram_ov);
+        const std::string job_id = job_queue_.enqueue_cli_job(
+            shot.id, shot.code + " (" + to_string(tier) + ")", tier, render_args, out_path, log_path);
+
+        if (is_async) {
+            return tool_ok({
+                {"ok", true},
+                {"async", true},
+                {"jobId", job_id},
+                {"shotId", shot.id},
+                {"tier", to_string(tier)},
+                {"outputPath", out_path}
+            });
+        }
+        job_queue_.wait_all();
+        const auto rec = job_queue_.get_job(job_id);
+        if (!rec.has_value() || rec->status != JobStatus::Completed) {
+            return tool_error("Render failed: " + (rec.has_value() ? rec->error : "unknown") + " | Log: " + log_path);
+        }
+        nlohmann::json res = job_to_json(*rec);
+        res["ok"] = true;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (const auto* s = model_.project().find_shot(shot_id)) {
+                res["activeTakeId"] = s->active_take_id.value_or("");
+                if (const auto* tk = s->resolved_take()) res["take"] = to_json(*tk);
+            }
+        }
+        return tool_ok(res);
+    }
+
+    if (name == "upscale_media") {
+        std::string in_path = args.value("inputPath", "");
+        const std::string shot_id = args.value("shotId", "");
+        const std::string engine = args.value("engine", "relayvsr_x2");
+        const int interval = args.value("interval", 15);
+        const std::string color_fix = args.value("colorFix", "lab");
+        const std::string vram_ov = args.value("vramBudget", "");
+        const bool is_async = args.value("async", false);
+
+        TelaConfig cfg;
+        std::string out_path;
+        std::string log_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            cfg = model_.project().tela_config;
+            if (in_path.empty() && !shot_id.empty()) {
+                const auto* s = model_.project().find_shot(shot_id);
+                if (!s) return tool_error("Shot not found: " + shot_id);
+                if (const auto* t = s->resolved_take()) in_path = t->output_path;
+            }
+            if (in_path.empty() || !fs::exists(directcut::utf8_to_path(in_path))) {
+                return tool_error("upscale_media: inputPath missing or not found: " + in_path);
+            }
+            const std::string ext = directcut::path_to_utf8(directcut::utf8_to_path(in_path).extension());
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty()
+                ? resolve_work_path(make_unique_stem("upscale_" + engine) + (ext.empty() ? ".mp4" : ext), "upscaled")
+                : resolve_work_path(req_out, "upscaled");
+            log_path = out_path + ".log";
+        }
+
+        const auto uargs = build_tela_upscale_args(in_path, engine, cfg, out_path, interval, color_fix, vram_ov);
+        const QualityTier qtier = (engine == "seedvr2_7b") ? QualityTier::Refine7B : QualityTier::BalancedLatentUp;
+        const std::string job_id = job_queue_.enqueue_cli_job(shot_id, "Upscale " + engine, qtier, uargs, out_path, log_path);
+        if (is_async) {
+            return tool_ok({{"ok", true}, {"async", true}, {"jobId", job_id}, {"outputPath", out_path}});
+        }
+        job_queue_.wait_all();
+        const auto rec = job_queue_.get_job(job_id);
+        if (!rec.has_value() || rec->status != JobStatus::Completed) {
+            return tool_error("upscale_media failed: " + (rec.has_value() ? rec->error : "unknown"));
+        }
+        const MediaProbeInfo pb = probe_media_file(out_path, false);
+        nlohmann::json res = job_to_json(*rec);
+        res["ok"] = true;
+        res["width"] = pb.width;
+        res["height"] = pb.height;
+        res["deloadSafe"] = true;
+        return tool_ok(res);
+    }
+
+    if (name == "batch_render_shots") {
+        const QualityTier tier = parse_quality_tier(args.value("tier", "draft")).value_or(QualityTier::Draft);
+        const bool wait = args.value("wait", false);
+        std::vector<std::string> target_ids;
+        if (args.contains("shotIds") && args.at("shotIds").is_array()) {
+            target_ids = args.at("shotIds").get<std::vector<std::string>>();
+        }
+
+        std::vector<std::string> queued_jobs;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            const auto& cfg = model_.project().tela_config;
+            const auto& assets = model_.project().assets;
+            for (const auto& s : model_.project().shots) {
+                if (!target_ids.empty() && std::find(target_ids.begin(), target_ids.end(), s.id) == target_ids.end()) {
+                    continue;
+                }
+                const std::string ext = (s.mode == ShotMode::Image) ? ".png" : ".mp4";
+                const std::string out_path = resolve_work_path(make_unique_stem(s.code + "_" + to_string(tier)) + ext, "renders");
+                const auto rargs = build_tela_render_args(s, tier, cfg, out_path, assets);
+                queued_jobs.push_back(job_queue_.enqueue_cli_job(s.id, s.code + " batch", tier, rargs, out_path, out_path + ".log"));
+            }
+        }
+        if (wait) {
+            job_queue_.wait_all();
+        }
+        return tool_ok({{"ok", true}, {"jobIds", queued_jobs}, {"count", queued_jobs.size()}, {"waited", wait}});
+    }
+
+    if (name == "get_job_queue") {
+        const std::string jid = args.value("jobId", "");
+        if (!jid.empty()) {
+            const auto rec = job_queue_.get_job(jid);
+            if (!rec.has_value()) return tool_error("Job not found: " + jid);
+            return tool_ok({{"ok", true}, {"job", job_to_json(*rec)}});
+        }
+        const auto jobs = job_queue_.list_jobs();
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& j : jobs) arr.push_back(job_to_json(j));
+        return tool_ok({{"ok", true}, {"jobs", arr}, {"count", arr.size()}});
+    }
+
+    if (name == "cancel_job") {
+        const std::string jid = args.value("jobId", "");
+        if (!job_queue_.cancel_job(jid)) return tool_error("Job not found: " + jid);
+        return tool_ok({{"ok", true}, {"cancelledJobId", jid}});
+    }
+
+    if (name == "wait_for_jobs") {
+        job_queue_.wait_all();
+        const auto jobs = job_queue_.list_jobs();
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& j : jobs) arr.push_back(job_to_json(j));
+        return tool_ok({{"ok", true}, {"jobs", arr}, {"count", arr.size()}});
+    }
+
+    // 4. Visual QA & DirectCut Interop (6 of 6 in module 5)
+    if (name == "get_shot_contact_sheet") {
+        std::string in_path = args.value("path", "");
+        const std::string shot_id = args.value("shotId", "");
+        const int cols = std::clamp(args.value("cols", 3), 1, 6);
+        const int rows = std::clamp(args.value("rows", 2), 1, 6);
+        std::string out_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (in_path.empty() && !shot_id.empty()) {
+                if (const auto* s = model_.project().find_shot(shot_id)) {
+                    if (const auto* t = s->resolved_take()) in_path = t->output_path;
+                }
+            }
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("contact_sheet") + ".png", "qa") : resolve_work_path(req_out, "qa");
+        }
+        if (in_path.empty() || !fs::exists(directcut::utf8_to_path(in_path))) {
+            return tool_error("get_shot_contact_sheet: video not found: " + in_path);
+        }
+        const MediaProbeInfo pb = probe_media_file(in_path, false);
+        const int total_tiles = cols * rows;
+        const double dur = std::max(0.25, pb.duration_sec);
+        const double rate = static_cast<double>(total_tiles) / dur;
+
+        const fs::path op = directcut::utf8_to_path(out_path);
+        if (op.has_parent_path()) {
+            std::error_code ec;
+            fs::create_directories(op.parent_path(), ec);
+        }
+        std::ostringstream vf;
+        vf << "fps=" << rate << ",scale=480:-2,tile=" << cols << "x" << rows;
+        const ProcessRunResult fr = run_external_process(
+            resolve_ffmpeg_executable(),
+            {"-y", "-i", in_path, "-vf", vf.str(), "-frames:v", "1", out_path},
+            {}, {}, 60, nullptr);
+        if (fr.exit_code != 0 || !fs::exists(op)) {
+            return tool_error("FFmpeg contact sheet failed: " + fr.output);
+        }
+        const MediaProbeInfo out_pb = probe_media_file(out_path, false);
+        return tool_ok({
+            {"ok", true},
+            {"inputPath", in_path},
+            {"outputPath", out_path},
+            {"cols", cols},
+            {"rows", rows},
+            {"width", out_pb.width},
+            {"height", out_pb.height}
+        });
+    }
+
+    if (name == "compare_takes") {
+        const std::string shot_id = args.value("shotId", "");
+        const std::string left_id = args.value("leftTakeId", "");
+        const std::string right_id = args.value("rightTakeId", "");
+        std::string lpath, rpath, out_path;
+        ShotTake ltake, rtake;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            const auto* s = model_.project().find_shot(shot_id);
+            if (!s) return tool_error("Shot not found: " + shot_id);
+            const auto* lt = s->find_take(left_id);
+            const auto* rt = s->find_take(right_id);
+            if (!lt || !rt) return tool_error("compare_takes: take ID not found");
+            ltake = *lt;
+            rtake = *rt;
+            lpath = lt->output_path;
+            rpath = rt->output_path;
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("compare_takes") + ".png", "qa") : resolve_work_path(req_out, "qa");
+        }
+        if (!fs::exists(directcut::utf8_to_path(lpath)) || !fs::exists(directcut::utf8_to_path(rpath))) {
+            return tool_error("compare_takes: take output file missing");
+        }
+        const MediaProbeInfo lp = probe_media_file(lpath, false);
+        const MediaProbeInfo rp = probe_media_file(rpath, false);
+        const double t_sec = args.contains("timeSec") && args.at("timeSec").is_number()
+            ? std::max(0.0, args.at("timeSec").get<double>())
+            : std::max(0.0, std::min(lp.duration_sec, rp.duration_sec) * 0.5);
+
+        const fs::path op = directcut::utf8_to_path(out_path);
+        if (op.has_parent_path()) {
+            std::error_code ec;
+            fs::create_directories(op.parent_path(), ec);
+        }
+        std::vector<std::string> fargs = {"-y"};
+        if (t_sec > 0.01 && lp.nb_frames > 1) fargs.insert(fargs.end(), {"-ss", std::to_string(t_sec)});
+        fargs.insert(fargs.end(), {"-i", lpath});
+        if (t_sec > 0.01 && rp.nb_frames > 1) fargs.insert(fargs.end(), {"-ss", std::to_string(t_sec)});
+        fargs.insert(fargs.end(), {
+            "-i", rpath,
+            "-filter_complex", "[0:v]scale=-2:540[l];[1:v]scale=-2:540[r];[l][r]hstack=inputs=2[v]",
+            "-map", "[v]", "-frames:v", "1", out_path
+        });
+        const ProcessRunResult fr = run_external_process(resolve_ffmpeg_executable(), fargs, {}, {}, 60, nullptr);
+        if (fr.exit_code != 0 || !fs::exists(op)) {
+            return tool_error("FFmpeg compare_takes failed: " + fr.output);
+        }
+        const MediaProbeInfo out_pb = probe_media_file(out_path, false);
+        return tool_ok({
+            {"ok", true},
+            {"outputPath", out_path},
+            {"width", out_pb.width},
+            {"height", out_pb.height},
+            {"leftTake", {{"id", ltake.id}, {"tier", to_string(ltake.tier)}, {"width", ltake.width}, {"height", ltake.height}, {"wallSec", ltake.wall_sec}}},
+            {"rightTake", {{"id", rtake.id}, {"tier", to_string(rtake.tier)}, {"width", rtake.width}, {"height", rtake.height}, {"wallSec", rtake.wall_sec}}}
+        });
+    }
+
+    if (name == "export_rough_cut") {
+        StudioProject proj;
+        std::string out_path;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            proj = model_.project();
+            const std::string req_out = args.value("outPath", "");
+            out_path = req_out.empty() ? resolve_work_path(make_unique_stem("rough_cut") + ".mp4", "deliver") : resolve_work_path(req_out, "deliver");
+        }
+        const int target_w = align_dim_32(args.value("width", proj.target_width > 0 ? proj.target_width : 1920));
+        const int target_h = align_dim_32(args.value("height", proj.target_height > 0 ? proj.target_height : 1080));
+
+        struct Seg { std::string path; bool is_image; bool has_audio; double dur; };
+        std::vector<Seg> segs;
+        for (const auto& s : proj.shots) {
+            const auto* t = s.resolved_take();
+            if (!t || t->output_path.empty() || !fs::exists(directcut::utf8_to_path(t->output_path))) continue;
+            const MediaProbeInfo pb = probe_media_file(t->output_path, false);
+            const bool is_img = (s.mode == ShotMode::Image || pb.nb_frames <= 1);
+            const double dur = pb.duration_sec > 0.05 ? pb.duration_sec : 2.0;
+            segs.push_back({t->output_path, is_img, (!is_img && pb.has_audio), dur});
+        }
+        if (segs.empty()) return tool_error("export_rough_cut: no rendered takes available in storyboard");
+
+        const fs::path op = directcut::utf8_to_path(out_path);
+        if (op.has_parent_path()) {
+            std::error_code ec;
+            fs::create_directories(op.parent_path(), ec);
+        }
+
+        std::vector<std::string> fargs = {"-y"};
+        std::ostringstream fc;
+        int next_in = 0;
+        std::vector<std::string> concat_pads;
+
+        for (size_t i = 0; i < segs.size(); ++i) {
+            const int vin = next_in++;
+            if (segs[i].is_image) {
+                fargs.insert(fargs.end(), {"-loop", "1", "-t", std::to_string(segs[i].dur), "-i", segs[i].path});
+            } else {
+                fargs.insert(fargs.end(), {"-i", segs[i].path});
+            }
+            int ain = vin;
+            if (!segs[i].has_audio) {
+                ain = next_in++;
+                fargs.insert(fargs.end(), {"-f", "lavfi", "-t", std::to_string(segs[i].dur), "-i", "anullsrc=r=48000:cl=stereo"});
+            }
+            fc << "[" << vin << ":v]scale=" << target_w << ":" << target_h
+               << ":force_original_aspect_ratio=decrease,pad=" << target_w << ":" << target_h
+               << ":(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p[v" << i << "];";
+            fc << "[" << ain << ":a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a" << i << "];";
+            concat_pads.push_back("[v" + std::to_string(i) + "][a" + std::to_string(i) + "]");
+        }
+        for (const auto& pad : concat_pads) fc << pad;
+        fc << "concat=n=" << segs.size() << ":v=1:a=1[vout][aout]";
+
+        std::vector<std::string> base_fargs = fargs;
+        base_fargs.insert(base_fargs.end(), {
+            "-filter_complex", fc.str(),
+            "-map", "[vout]", "-map", "[aout]"
+        });
+
+        ProcessRunResult fr;
+        const std::vector<std::vector<std::string>> enc_profiles = {
+            {"-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18"},
+            {"-c:v", "libopenh264", "-b:v", "12M"},
+            {"-c:v", "mpeg4", "-q:v", "3"}
+        };
+        const std::string ffmpeg_bin = resolve_ffmpeg_executable();
+        for (const auto& vcodec_args : enc_profiles) {
+            std::vector<std::string> try_args = base_fargs;
+            try_args.insert(try_args.end(), vcodec_args.begin(), vcodec_args.end());
+            try_args.insert(try_args.end(), {
+                "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                out_path
+            });
+            fr = run_external_process(ffmpeg_bin, try_args, {}, {}, 180, nullptr);
+            if (fr.exit_code == 0 && fs::exists(op)) break;
+        }
+        if (fr.exit_code != 0 || !fs::exists(op)) {
+            return tool_error("FFmpeg export_rough_cut failed: " + fr.output);
+        }
+        const MediaProbeInfo qa = probe_media_file(out_path, true);
+        return tool_ok({
+            {"ok", qa.ok && qa.decode_xerror_ok},
+            {"outputPath", out_path},
+            {"segments", segs.size()},
+            {"width", qa.width},
+            {"height", qa.height},
+            {"durationSec", qa.duration_sec},
+            {"audioSr", qa.audio_sr},
+            {"avDriftMs", qa.av_drift_ms},
+            {"decodeXerrorOk", qa.decode_xerror_ok}
+        });
+    }
+
+    if (name == "verify_media_qa") {
+        std::string path = args.value("path", "");
+        if (path.empty() && args.contains("shotId") && args.at("shotId").is_string()) {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (const auto* s = model_.project().find_shot(args.at("shotId").get<std::string>())) {
+                if (const auto* t = s->resolved_take()) path = t->output_path;
+            }
+        }
+        if (path.empty()) return tool_error("verify_media_qa requires 'path' or 'shotId'");
+        const double max_drift = args.value("maxAvDriftMs", 30.0);
+        const MediaProbeInfo qa = probe_media_file(path, true);
+        const bool pass = qa.ok && qa.decode_xerror_ok && (!qa.has_audio || qa.av_drift_ms <= max_drift);
+        return tool_ok({
+            {"ok", pass},
+            {"pass", pass},
+            {"path", path},
+            {"width", qa.width},
+            {"height", qa.height},
+            {"frames", qa.nb_frames},
+            {"fps", qa.fps},
+            {"durationSec", qa.duration_sec},
+            {"hasAudio", qa.has_audio},
+            {"audioSr", qa.audio_sr},
+            {"avDriftMs", qa.av_drift_ms},
+            {"decodeXerrorOk", qa.decode_xerror_ok},
+            {"codec", qa.codec_name},
+            {"error", qa.error}
+        });
+    }
+
+    if (name == "export_to_directcut") {
+        std::string room_path;
+        StudioProject proj;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            proj = model_.project();
+            room_path = resolve_work_path(args.value("roomPath", ""), "deliver");
+        }
+        const auto exp = DirectCutBridge::export_to_room(proj, room_path, true);
+        if (!exp.ok) return tool_error("export_to_directcut failed: " + exp.error);
+
+        bool verified = true;
+        std::string verr;
+        if (args.value("verifyRoundtrip", true)) {
+            verified = DirectCutBridge::verify_room_roundtrip(room_path, exp.exported_video_clips, &verr);
+            if (!verified) return tool_error("DirectCut .room roundtrip verification failed: " + verr);
+        }
+        return tool_ok({
+            {"ok", true},
+            {"roomPath", exp.room_path},
+            {"exportedShots", exp.exported_shots},
+            {"exportedVideoClips", exp.exported_video_clips},
+            {"exportedAudioClips", exp.exported_audio_clips},
+            {"exportedMarkers", exp.exported_markers},
+            {"totalDurationSec", exp.total_duration_sec},
+            {"verifiedRoundtrip", verified}
+        });
+    }
+
+    if (name == "open_in_directcut") {
+        const std::string room_path = resolve_work_path(args.value("roomPath", ""), "deliver");
+        const std::string url = args.value("mcpUrl", "http://127.0.0.1:47920/mcp");
+        const auto nr = DirectCutBridge::notify_directcut_open(room_path, url);
+        return tool_ok({
+            {"ok", true},
+            {"roomPath", room_path},
+            {"mcpUrl", url},
+            {"directcutReachable", nr.reachable},
+            {"opened", nr.opened},
+            {"httpStatus", nr.http_status},
+            {"message", nr.message}
+        });
+    }
+
+    return std::nullopt;
+}
+
+} // namespace directstudio

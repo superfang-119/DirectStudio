@@ -1,0 +1,451 @@
+// Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
+// Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
+
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  type AssetKind,
+  type McpStatus,
+  type QualityTier,
+  type RenderJob,
+  type StudioAsset,
+  type StudioStateSnapshot,
+  type TelaHardwareStatus
+} from '@shared/studioTypes'
+import { AssetSidebar } from './components/AssetSidebar'
+import { MonitorStage } from './components/MonitorStage'
+import { ShotInspector } from './components/ShotInspector'
+import { StoryboardDock } from './components/StoryboardDock'
+import { TopBar } from './components/TopBar'
+
+export const App: React.FC = () => {
+  const [state, setState] = useState<StudioStateSnapshot | null>(null)
+  const [jobs, setJobs] = useState<RenderJob[]>([])
+  const [hwStatus, setHwStatus] = useState<TelaHardwareStatus | null>(null)
+  const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, port: 47921, url: '', toolCount: 38 })
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null)
+
+  const [mcpModalConfigs, setMcpModalConfigs] = useState<Record<string, string> | null>(null)
+  const [showTelaModal, setShowTelaModal] = useState(false)
+  const [showGenModal, setShowGenModal] = useState(false)
+  const [showAboutModal, setShowAboutModal] = useState(false)
+  const [genKind, setGenKind] = useState<'character' | 'prop' | 'scene'>('character')
+  const [genName, setGenName] = useState('Hero_Portrait')
+  const [genPrompt, setGenPrompt] = useState('Bright natural daylight portrait, 85mm lens, clean warm background, Kodak Portra 400., skntxtr')
+
+  const notify = useCallback((msg: string, err = false) => {
+    setToast({ msg, err })
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 4000)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+  }, [theme])
+
+  const refreshState = useCallback(async () => {
+    const [stRes, jqRes, mcpRes] = await Promise.all([
+      window.directStudio.callTool<StudioStateSnapshot>('get_studio_state'),
+      window.directStudio.callTool<{ jobs: RenderJob[] }>('get_job_queue'),
+      window.directStudio.getMcpStatus()
+    ])
+    if (stRes.ok && stRes.data) setState(stRes.data)
+    if (jqRes.ok && jqRes.data?.jobs) setJobs(jqRes.data.jobs)
+    setMcpStatus(mcpRes)
+  }, [])
+
+  const refreshHardware = useCallback(async () => {
+    const r = await window.directStudio.callTool<TelaHardwareStatus>('get_hardware_and_tela_status')
+    if (r.ok && r.data) setHwStatus(r.data)
+  }, [])
+
+  useEffect(() => {
+    void refreshState()
+    void refreshHardware()
+  }, [refreshState, refreshHardware])
+
+  // Poll queue while any render job is running/queued
+  useEffect(() => {
+    const hasActive = jobs.some((j) => j.status === 'running' || j.status === 'queued')
+    if (!hasActive) return
+    const id = setInterval(() => {
+      void refreshState()
+    }, 1200)
+    return () => clearInterval(id)
+  }, [jobs, refreshState])
+
+  const runAction = useCallback(async <T = Record<string, unknown>>(
+    tool: string,
+    args: Record<string, unknown> = {},
+    successMsg?: string,
+    lockUi = true
+  ) => {
+    if (lockUi) setBusy(true)
+    try {
+      const r = await window.directStudio.callTool<T>(tool, args)
+      if (!r.ok) {
+        notify(r.error || `${tool} 执行失败`, true)
+        return null
+      }
+      await refreshState()
+      if (successMsg) notify(successMsg)
+      return r.data || ({} as T)
+    } finally {
+      if (lockUi) setBusy(false)
+    }
+  }, [notify, refreshState])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (mcpModalConfigs || showTelaModal || showGenModal || showAboutModal) {
+          e.preventDefault()
+          setMcpModalConfigs(null)
+          setShowTelaModal(false)
+          setShowGenModal(false)
+          setShowAboutModal(false)
+        }
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        void runAction('history', { action: 'undo' }, '已撤销', false)
+      } else if (e.ctrlKey && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault()
+        void runAction('history', { action: 'redo' }, '已重做', false)
+      } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void runAction('save_studio_project', {}, '工程已保存', false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [runAction, mcpModalConfigs, showTelaModal, showGenModal, showAboutModal])
+
+  const project = state?.project
+  const shots = project?.shots || []
+  const assets = project?.assets || []
+  const uiState = state?.uiState
+  const selectedShot = shots.find((s) => s.id === uiState?.selectedShotId) || shots[0] || null
+
+  const handleOpenProject = async () => {
+    const p = await window.directStudio.pickFile({
+      title: '打开 DirectStudio 工程',
+      filters: [{ name: 'DirectStudio Project', extensions: ['dstudio', 'json'] }]
+    })
+    if (p) await runAction('open_studio_project', { path: p }, `已打开工程: ${p}`)
+  }
+
+  const handleSaveProject = async () => {
+    let target = state?.projectFilePath
+    if (!target) {
+      target = await window.directStudio.saveFile({
+        title: '保存 DirectStudio 工程',
+        defaultPath: 'project.dstudio',
+        filters: [{ name: 'DirectStudio Project', extensions: ['dstudio'] }]
+      }) || undefined
+    }
+    if (target) await runAction('save_studio_project', { path: target }, `已保存: ${target}`)
+  }
+
+  const handleImportAsset = async (kind: AssetKind) => {
+    const p = await window.directStudio.pickFile({ title: '导入本地参考资产' })
+    if (p) await runAction('import_asset', { path: p, kind }, '资产已导入')
+  }
+
+  const handleBindShot = async (asset: StudioAsset, role: 'first_frame' | 'last_frame' | 'ref') => {
+    if (!selectedShot) return
+    if (role === 'first_frame') {
+      await runAction('bind_shot_refs', { shotId: selectedShot.id, firstFrameAssetId: asset.id }, `已绑定首帧: ${asset.name}`)
+    } else if (role === 'last_frame') {
+      await runAction('bind_shot_refs', { shotId: selectedShot.id, lastFrameAssetId: asset.id }, `已绑定尾帧: ${asset.name}`)
+    } else {
+      const nextRefs = [...selectedShot.refs, { assetId: asset.id, role: asset.kind === 'audio' ? 'audio' : 'ref', sizeMode: 'match', strength: 0.8 }]
+      await runAction('bind_shot_refs', { shotId: selectedShot.id, refs: nextRefs }, `已绑定参考槽: ${asset.name}`)
+    }
+  }
+
+  const handleClearRef = async (shotId: string, role: 'first_frame' | 'last_frame' | 'ref_index', index?: number) => {
+    const shot = shots.find((s) => s.id === shotId)
+    if (!shot) return
+    if (role === 'first_frame') {
+      await runAction('bind_shot_refs', { shotId, firstFrameAssetId: '' }, '已清除首帧', false)
+    } else if (role === 'last_frame') {
+      await runAction('bind_shot_refs', { shotId, lastFrameAssetId: '' }, '已清除尾帧', false)
+    } else if (role === 'ref_index' && typeof index === 'number') {
+      const nextRefs = shot.refs.filter((_, i) => i !== index)
+      await runAction('bind_shot_refs', { shotId, refs: nextRefs }, '已移除参考槽', false)
+    }
+  }
+
+  const handleSendToDirectCut = async () => {
+    const p = await window.directStudio.saveFile({
+      title: '导出至 DirectCut 精剪工程 (.room)',
+      defaultPath: 'directstudio_export.room',
+      filters: [{ name: 'DirectCut Project', extensions: ['room', 'dcut'] }]
+    })
+    if (!p) return
+    const exp = await runAction<{ exportedShots: number; roomPath: string }>('export_to_directcut', { roomPath: p, verifyRoundtrip: true })
+    if (!exp) return
+    const op = await window.directStudio.callTool<{ directcutReachable: boolean; opened: boolean }>('open_in_directcut', { roomPath: p })
+    if (op.ok && op.data?.directcutReachable && op.data?.opened) {
+      notify(`已导出 ${exp.exportedShots} 镜并在运行中的 DirectCut 中自动打开!`)
+    } else {
+      notify(`已导出 .room (${exp.exportedShots} 镜) -> ${p}（可在 DirectCut 中直接打开）`)
+    }
+  }
+
+  return (
+    <div className="studio-shell">
+      <TopBar
+        projectName={project?.name || 'Untitled DirectStudio'}
+        projectPath={state?.projectFilePath || ''}
+        theme={theme}
+        canUndo={Boolean(state?.canUndo)}
+        canRedo={Boolean(state?.canRedo)}
+        busy={busy}
+        hwStatus={hwStatus}
+        mcpStatus={mcpStatus}
+        onNewProject={() => void runAction('new_studio_project', { name: '新建自媒体制片' }, '已新建工程')}
+        onOpenProject={() => void handleOpenProject()}
+        onSaveProject={() => void handleSaveProject()}
+        onUndo={() => void runAction('history', { action: 'undo' }, undefined, false)}
+        onRedo={() => void runAction('history', { action: 'redo' }, undefined, false)}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onOpenMcpModal={async () => {
+          const cfgs = await window.directStudio.getAgentConfigs()
+          setMcpModalConfigs(cfgs)
+        }}
+        onOpenTelaModal={() => {
+          void refreshHardware()
+          setShowTelaModal(true)
+        }}
+        onOpenAboutModal={() => setShowAboutModal(true)}
+        onSendToDirectCut={() => void handleSendToDirectCut()}
+      />
+
+      <main className="workspace-main">
+        <AssetSidebar
+          assets={assets}
+          selectedAssetId={uiState?.selectedAssetId || ''}
+          hasSelectedShot={Boolean(selectedShot)}
+          busy={busy}
+          onSelectAsset={(id) => void runAction('set_studio_ui', { selectedAssetId: id }, undefined, false)}
+          onImportAsset={(k) => void handleImportAsset(k)}
+          onOpenGenModal={() => setShowGenModal(true)}
+          onBakeRefMod={(a) => void runAction('bake_refmod', { refAssetId: a.id, name: `rm_${a.name}`, description: a.prompt || a.name }, `RefMod 烘焙完成: ${a.name}`)}
+          onBindShot={(a, role) => void handleBindShot(a, role)}
+          onDeleteAsset={(id) => void runAction('delete_asset', { assetId: id }, '已移除资产')}
+        />
+
+        <MonitorStage
+          shot={selectedShot}
+          busy={busy}
+          leftTakeId={uiState?.leftTakeId || ''}
+          rightTakeId={uiState?.rightTakeId || ''}
+          onSelectTake={(tid) => selectedShot && void runAction('manage_takes', { shotId: selectedShot.id, action: 'set_active', takeId: tid }, undefined, false)}
+          onSetCompareTakes={(l, r) => void runAction('set_studio_ui', { leftTakeId: l, rightTakeId: r }, undefined, false)}
+          onUpscaleTake={(engine) => selectedShot && void runAction('upscale_media', { shotId: selectedShot.id, engine, async: true }, `已入队 ${engine} 隔离超分`, false)}
+          onContactSheet={async () => {
+            if (!selectedShot) return
+            const r = await runAction<{ outputPath: string }>('get_shot_contact_sheet', { shotId: selectedShot.id, cols: 3, rows: 2 })
+            if (r?.outputPath) notify(`3×2 接触表已生成: ${r.outputPath}`)
+          }}
+          onVerifyQa={async () => {
+            if (!selectedShot) return
+            const r = await runAction<{ pass: boolean; width: number; height: number; avDriftMs: number; decodeXerrorOk: boolean }>('verify_media_qa', { shotId: selectedShot.id })
+            if (r) notify(`QA ${r.pass ? 'PASS' : 'FAIL'} · ${r.width}×${r.height} · Drift=${r.avDriftMs}ms · XError=${r.decodeXerrorOk}`, !r.pass)
+          }}
+          onOpenFolder={(p) => void window.directStudio.openPath(p)}
+        />
+
+        <ShotInspector
+          shot={selectedShot}
+          assets={assets}
+          busy={busy}
+          onPatchShot={async (shotId, patch) => { await runAction('update_shot', { shotId, patch }, undefined, false) }}
+          onClearRef={handleClearRef}
+          onRenderDraft={(shotId) => void runAction('render_shot_draft', { shotId, async: true }, '已提交 Draft 草稿渲染队列', false)}
+          onRefineShot={(shotId, tier: QualityTier) => void runAction('refine_shot', { shotId, tier, async: true }, `已提交 ${tier} 精修队列`, false)}
+        />
+      </main>
+
+      <StoryboardDock
+        shots={shots}
+        selectedShotId={selectedShot?.id || ''}
+        viewMode={uiState?.viewMode || 'storyboard'}
+        jobs={jobs}
+        busy={busy}
+        onChangeView={(m) => void runAction('set_studio_ui', { viewMode: m }, undefined, false)}
+        onSelectShot={(id) => void runAction('set_studio_ui', { selectedShotId: id }, undefined, false)}
+        onAddShot={async () => {
+          const r = await runAction<{ shotId: string }>('add_shot', {
+            title: `镜头 ${shots.length + 1}`,
+            mode: 'fl2va',
+            frames: 56,
+            prompt: 'Warm sunlit cinematic scene with smooth natural movement and clean ambient sound.'
+          })
+          if (r?.shotId) await runAction('set_studio_ui', { selectedShotId: r.shotId }, undefined, false)
+        }}
+        onDeleteShot={(id) => void runAction('delete_shots', { shotIds: [id] }, '已删除镜头')}
+        onMoveShot={async (id, delta) => {
+          const idx = shots.findIndex((s) => s.id === id)
+          if (idx < 0 || idx + delta < 0 || idx + delta >= shots.length) return
+          const order = shots.map((s) => s.id)
+          const [item] = order.splice(idx, 1)
+          order.splice(idx + delta, 0, item)
+          await runAction('reorder_shots', { orderedShotIds: order })
+        }}
+        onBatchDraft={() => void runAction('batch_render_shots', { tier: 'draft', wait: false }, '已全部加入 Draft 队列', false)}
+        onExportRoughCut={async () => {
+          const r = await runAction<{ outputPath: string; durationSec: number; avDriftMs: number }>('export_rough_cut', {})
+          if (r) notify(`48kHz 粗剪拼装完成 (${r.durationSec.toFixed(2)}s, Drift=${r.avDriftMs}ms): ${r.outputPath}`)
+        }}
+        onCancelJob={(jid) => void runAction('cancel_job', { jobId: jid }, '已取消任务', false)}
+      />
+
+      {mcpModalConfigs && (
+        <div className="modal-backdrop" onClick={() => setMcpModalConfigs(null)}>
+          <div className="modal-card" data-testid="modal-mcp" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">一键接入 AI 智能体 (38/38 MCP 全可控)</span>
+              <button className="btn btn-xs" onClick={() => setMcpModalConfigs(null)}>关闭</button>
+            </div>
+            <div className="modal-body">
+              {Object.entries(mcpModalConfigs).map(([label, jsonTxt]) => (
+                <div key={label} style={{ marginBottom: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <b>{label}</b>
+                    <button
+                      className="btn btn-xs btn-accent"
+                      onClick={() => {
+                        void window.directStudio.copyText(jsonTxt)
+                        notify('已复制 MCP 配置到剪贴板')
+                      }}
+                    >
+                      复制配置
+                    </button>
+                  </div>
+                  <pre className="code-block">{jsonTxt}</pre>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showTelaModal && (
+        <div className="modal-backdrop" onClick={() => setShowTelaModal(false)}>
+          <div className="modal-card" data-testid="modal-tela" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">Tela 引擎体检与常驻池管理</span>
+              <button className="btn btn-xs" onClick={() => setShowTelaModal(false)}>关闭</button>
+            </div>
+            <div className="modal-body">
+              <div style={{ marginBottom: 12, lineHeight: 1.7 }}>
+                <div><b>GPU：</b>{hwStatus?.gpu?.name} ({hwStatus?.gpu?.totalVramMiB} MiB, sm_{hwStatus?.gpu?.smArch})</div>
+                <div><b>Tela：</b>v{hwStatus?.telaVersion} ({hwStatus?.telaExe})</div>
+                <div><b>调度模式：</b><span style={{ color: 'var(--green)', fontWeight: 700 }}>{hwStatus?.executionPlan?.mode}</span></div>
+                <div style={{ color: 'var(--text-1)', fontSize: 11 }}>{hwStatus?.executionPlan?.rationale}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <button className="btn btn-accent" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'start', workerId: 'ideo_serve', preset: 'ideogram', port: 18781 }, 'Ideogram 常驻池已就绪').then(refreshHardware)}>
+                  启动 Ideogram 常驻 (1.24s热机)
+                </button>
+                <button className="btn btn-purple" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'start', workerId: 'h3_serve', preset: 'h3_fl2va', port: 18782 }, 'H3 FL2VA 常驻池已就绪').then(refreshHardware)}>
+                  启动 H3 常驻池
+                </button>
+                <button className="btn" disabled={busy} onClick={() => void runAction('manage_tela_workers', { action: 'stop_all' }, '已停止全部常驻进程').then(refreshHardware)}>
+                  释放全部显存
+                </button>
+              </div>
+              <div className="code-block">
+                {JSON.stringify(hwStatus?.workers || [], null, 2)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showGenModal && (
+        <div className="modal-backdrop" onClick={() => setShowGenModal(false)}>
+          <div className="modal-card" data-testid="modal-gen" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">AI 生图建卡 (Ideogram 4.6 dev + Skin LoRA)</span>
+              <button className="btn btn-xs" onClick={() => setShowGenModal(false)}>关闭</button>
+            </div>
+            <div className="modal-body">
+              <div className="grid-2">
+                <div className="field">
+                  <label className="field-label">三卡分类</label>
+                  <select className="select" value={genKind} onChange={(e) => setGenKind(e.target.value as 'character' | 'prop' | 'scene')}>
+                    <option value="character">角色卡</option>
+                    <option value="prop">道具卡</option>
+                    <option value="scene">场景空镜</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label">资产名称</label>
+                  <input className="input" value={genName} onChange={(e) => setGenName(e.target.value)} />
+                </div>
+              </div>
+              <div className="field">
+                <label className="field-label">生图提示词</label>
+                <textarea className="textarea" value={genPrompt} onChange={(e) => setGenPrompt(e.target.value)} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button className="btn" onClick={() => setShowGenModal(false)}>取消</button>
+                <button
+                  className="btn btn-accent"
+                  disabled={busy || !genPrompt.trim()}
+                  onClick={async () => {
+                    setShowGenModal(false)
+                    await runAction('generate_asset_image', {
+                      kind: genKind,
+                      name: genName || 'Hero_Card',
+                      prompt: genPrompt,
+                      width: 1024,
+                      height: 1024,
+                      steps: 8,
+                      useSkinLora: true
+                    }, `AI 建卡完成: ${genName}`)
+                  }}
+                >
+                  立即生成 1024×1024 底卡
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAboutModal && (
+        <div className="modal-backdrop" onClick={() => setShowAboutModal(false)}>
+          <div className="modal-card" data-testid="modal-about" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-header">
+              <span className="panel-title">关于 DirectStudio &amp; 开源许可声明</span>
+              <button className="btn btn-xs" onClick={() => setShowAboutModal(false)}>关闭</button>
+            </div>
+            <div className="modal-body" style={{ lineHeight: 1.75 }}>
+              <div><b>软件版本：</b>DirectStudio v1.0.0（DirectCut 同系列 C++20 AI 制片工作台）</div>
+              <div><b>作者与版权：</b>Copyright (c) 2026 方知微 (Fang Zhiwei) / @superfang119</div>
+              <div><b>开源协议：</b><code>GPL-3.0-or-later OR Commercial</code>（与 DirectCut 一致，见仓库根目录 <code>LICENSE</code> 与 <code>COMMERCIAL_LICENSE.md</code>）</div>
+              <div style={{ marginTop: 8, color: 'var(--text-1)', fontSize: 12 }}>
+                开源版遵循 GNU GPL v3.0 或更高版本；闭源商业集成或 OEM 分发须联系版权人获取商业授权。用户使用本软件创作导出的音视频成片及 <code>.dstudio</code> / <code>.room</code> 工程归创作者所有，不受 GPL 传染。
+              </div>
+              <div style={{ marginTop: 10, color: 'var(--text-1)', fontSize: 12 }}>
+                <b>第三方合规声明：</b>核心动态链接 FFmpeg 9.1（GNU LGPL v3.0，未启用 GPL/nonfree 组件）；外部本地推理进程（Tela）与用户自备 AI 模型权重各自独立受其上游协议约束。
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className={`toast ${toast.err ? 'err' : ''}`} data-testid="studio-toast">{toast.msg}</div>}
+    </div>
+  )
+}

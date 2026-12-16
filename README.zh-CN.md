@@ -1,0 +1,129 @@
+<div align="center">
+
+<img src="apps/studio/build/icon.png" alt="DirectStudio Logo" width="108" />
+
+# DirectStudio
+
+**开源本地优先 C++20 AI 自媒体制片工作台 —— 38 工具全软件 MCP 控制、三卡资产库、Draft→1088p 分级渲染调度，以及与 [DirectCut](https://github.com/superfang-119/DirectCut) 的无损 `.room` 一键联动。**
+
+[![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-ff4a1c?style=for-the-badge&logo=github)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
+[![Windows x64](https://img.shields.io/badge/Download-Windows%20x64-0078d6?style=for-the-badge&logo=windows)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
+[![MCP Tools 38/38](https://img.shields.io/badge/MCP%20Tools-38%2F38%20(100%25)-10b981?style=for-the-badge)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
+[![License GPLv3 OR Commercial](https://img.shields.io/badge/License-GPLv3%20%2F%20Commercial-3b82f6?style=for-the-badge)](LICENSE)
+
+[下载 v1.0.0 安装包](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0) ·
+[核心特性](#-为什么选择-directstudio) ·
+[30 秒接入 AI 智能体](#-30-秒接入-ai-智能体3838-mcp) ·
+[从源码构建](#-从源码构建windows-x64) ·
+[兄弟剪辑器 DirectCut](https://github.com/superfang-119/DirectCut) ·
+[English](README.md)
+
+<br />
+
+<img src="docs/assets/studio-workspace.jpg" alt="DirectStudio 桌面工作台 — 三卡资产库、监视器、导演参数检查器与 11 体裁故事板" width="100%" />
+
+<sub><em>DirectStudio 暗房风工作台（<code>#090a0c</code> / <code>#ff4a1c</code>）：三卡参考库、多 Take 监视器、实时 CFG=1.0 正向词门禁检查器与故事板/时间线双视图 100% 本地运行。</em></sub>
+
+</div>
+
+---
+
+## ✨ 为什么选择 DirectStudio？
+
+传统 AI 视频工作流往往分散在零碎的脚本、网页端抽卡与手动文件搬运中。**DirectStudio** 作为 **[DirectCut](https://github.com/superfang-119/DirectCut)** 的官方同系列 AI 前期制片工作台，基于 **C++20 + Node-API v8 + Electron 35 + React 19** 构建，让人类导演与外部 AI 智能体在同一块实时画布上协同制片：
+
+- 🤖 **38 / 38 全软件 MCP（Streamable HTTP `:47921/mcp` + `--mcp` Stdio）**：新建工程、三卡生图、RefMod 概念烘焙、提示词门禁编译、Draft/Refine 队列渲染、FFmpeg QA 与送入 DirectCut 全部原生暴露为 MCP 工具，内置批量原子回滚与 HTTP `403` DNS Rebinding 防护。
+- ⚡ **自适应 Tela 显存隔离调度（防 `deload` 驱逐）**：通过 `tela.exe --doctor` 自动体检硬件；48GB+ 大显存启用 `high_vram_split_workers` 将 PIXEL 超分与常驻生成池物理隔离，8–24GB 显存自动下发串行与 `--vram-budget` 流式策略。
+- 🛡️ **导演提示词防坑编译器**：自动对齐 `17k + 5`（`[5, 362]`）视频帧网格与 32px 分辨率、剔除生图预设 Bug，并在导演检查器实时拦截 `CFG=1.0` 禁用负向词（如 `no music`）。
+- 🔍 **Draft 544p → Refine 1088p + 卷帘对比**：先以 544p 极速抽卡试错，锁定构图后一键升级 `LatentUp 1088p`、`Native 1088p` 或 `SeedVR2 7B` 精修，支持监视器 `Draft vs Refine` 卷帘对比、`3×2` 接触表及 `-xerror` 解码/音画漂移质检。
+- 🔄 **无损一键送入 DirectCut 精剪**：内嵌 `directcut_core_lib` 双向校验 `.room` 导出，支持一键通知运行中的 [DirectCut](https://github.com/superfang-119/DirectCut) 自动加载时间轴进行转场、12 种文字动效、调色与 `-14.0 LUFS` 母带交付。
+
+---
+
+## 🎬 实机效果展示
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/split-compare.jpg" alt="Draft 544p 与 Refine 1088p 卷帘对比" width="100%" />
+      <p align="center"><sub><b>监视器实时卷帘对比</b> — 同镜头下直接拖动对比 544p Draft 与 1088p Refine 细节差异。</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/genre-11-showreel.jpg" alt="11 大自媒体体裁本地 AI 素材库与 DirectCut 混剪" width="100%" />
+      <p align="center"><sub><b>11 大自媒体体裁本地实测</b> — MV、舞蹈、武术、数字人、广告、短剧、舞台剧、宣传片、教学视频、3D 动画与文艺片全本地生成并送入 DirectCut 精剪交付。</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🚀 快速开始（Windows x64）
+
+### 方式一：直接下载安装包
+1. 前往 **[Releases v1.0.0](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)** 下载 **`DirectStudio-1.0.0-win-x64-setup.exe`** 或免安装便携版 **`-portable.exe`**。
+2. 本地配置好 **[Tela](https://github.com/sfumato-ai/tela)**（`v0.5.21+`，位于 `PATH` 或通过环境变量 `DIRECTSTUDIO_TELA_EXE` 指定）。
+3. 启动 **DirectStudio**——内置 FFmpeg 9.1（GNU LGPL v3.0）与 `:47921/mcp` 通道自动就绪。
+
+### 方式二：30 秒接入 AI 智能体（38/38 MCP）
+
+在 **Claude Code**、**Codex**、**Cursor** 或 **Antigravity** 中填入 HTTP 地址即可直连桌面实时工作台：
+
+```json
+{
+  "mcpServers": {
+    "directstudio": {
+      "url": "http://127.0.0.1:47921/mcp"
+    }
+  }
+}
+```
+
+或以无头 Stdio 模式接入：
+
+```json
+{
+  "mcpServers": {
+    "directstudio": {
+      "command": "E:\\path\\to\\DirectStudio\\native\\build-studio\\studio_cli\\Release\\directstudio-cli.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+---
+
+## 🛠️ 从源码构建（Windows x64）
+
+**环境要求**：Windows 10/11 x64、Node.js 22+、`pnpm` 9+、CMake 3.24+、Visual Studio 2022/2026 C++20 编译工具链。
+
+```powershell
+# 1. 安装依赖并拉取原生三方库（nlohmann/json + FFmpeg 9.1 LGPL）
+pnpm install
+pnpm deps:native
+
+# 2. 编译 C++20 CLI、Node-API v8 原生插件与 Electron React 前端
+pnpm build:native
+pnpm build:addon
+pnpm build
+
+# 3. 运行核心自测、前端单测与硬件体检
+pnpm selftest
+pnpm test:unit
+pnpm doctor
+
+# 4. 启动桌面工作台（或直接双击 start-directstudio.bat）
+pnpm dev
+
+# 5. 打包 Windows NSIS 安装包与 Portable 便携版至 ./dist-studio
+pnpm dist:win
+```
+
+---
+
+## 📄 作者、版权与开源协议
+
+- **作者与版权持有人**：**方知微 (Fang Zhiwei)** / [@superfang119](https://github.com/superfang-119)
+- **双许可协议**：与 [DirectCut](https://github.com/superfang-119/DirectCut) 一致，遵循 **`GPL-3.0-or-later OR Commercial`**（详见 [LICENSE](LICENSE)、[COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)、[TRADEMARKS.md](TRADEMARKS.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+- 创作者使用 DirectStudio 创作导出的音视频成片、静帧图像及 `.dstudio` / `.room` 工程文件 **100% 归创作者所有**，不受 GPL 传染。
+- 随包 FFmpeg 9.1 动态库严格采用 **GNU LGPL v3.0**（无 GPL/nonfree 编码器）；外部本地 AI 推理程序与用户自备权重独立受其上游开源/模型协议约束。

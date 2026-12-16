@@ -1,0 +1,419 @@
+// Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
+// Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <filesystem>
+#include <iostream>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
+#include "directcut/room_io.hpp"
+#include "directstudio/directcut_bridge.hpp"
+#include "directstudio/prompt_compiler.hpp"
+#include "directstudio/studio_mcp_engine.hpp"
+#include "directstudio/studio_model.hpp"
+#include "directstudio/studio_types.hpp"
+#include "directstudio/tela_runtime.hpp"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int run_doctor_cmd() {
+    directstudio::TelaRuntime runtime;
+    const auto hw = runtime.run_doctor();
+    const auto plan = directstudio::plan_execution(hw);
+
+    const nlohmann::json out = {
+        {"telaExe", runtime.config().tela_exe},
+        {"telaVersion", hw.tela_version},
+        {"gpu", {
+            {"ok", hw.ok},
+            {"name", hw.gpu_name},
+            {"totalVramMiB", hw.total_vram_mib},
+            {"freeVramMiB", hw.free_vram_mib},
+            {"smArch", hw.sm_arch}
+        }},
+        {"missingComponents", hw.missing_components},
+        {"executionPlan", {
+            {"mode", plan.mode},
+            {"recommendedVramBudget", plan.recommended_vram_budget},
+            {"allowConcurrentServeAndUpscale", plan.allow_concurrent_serve_and_upscale},
+            {"allowPixelUpscalerInServe", plan.allow_pixel_upscaler_in_serve},
+            {"rationale", plan.rationale}
+        }},
+        {"error", hw.error}
+    };
+    std::cout << out.dump(2) << std::endl;
+    return hw.ok ? 0 : 1;
+}
+
+struct TestRunner {
+    int passed = 0;
+    int failed = 0;
+
+    void check(const std::string& name, bool cond, const std::string& detail = {}) {
+        if (cond) {
+            ++passed;
+            std::cout << "  [PASS] " << name << "\n";
+        } else {
+            ++failed;
+            std::cout << "  [FAIL] " << name << (detail.empty() ? "" : (" -> " + detail)) << "\n";
+        }
+    }
+};
+
+bool contains_arg(const std::vector<std::string>& args, const std::string& needle) {
+    return std::find(args.begin(), args.end(), needle) != args.end();
+}
+
+int run_selftest_cmd() {
+    using namespace directstudio;
+    TestRunner tr;
+
+    const fs::path tmp_dir = fs::temp_directory_path() / "directstudio_selftest_中文路径";
+    std::error_code ec;
+    fs::remove_all(tmp_dir, ec);
+    fs::create_directories(tmp_dir, ec);
+
+    // 1. Project roundtrip & UTF-8 Chinese path serialization
+    {
+        StudioProject p = StudioProject::make_default("AI 自媒体测试项目");
+        StudioAsset char_a;
+        char_a.kind = AssetKind::Character;
+        char_a.name = "林知夏角色卡";
+        char_a.file_path = directcut::path_to_utf8(tmp_dir / "char_hero.png");
+        p.assets.push_back(char_a);
+
+        StudioShot s1;
+        s1.code = "S01";
+        s1.title = "窗边晨光";
+        s1.mode = ShotMode::FL2VA;
+        s1.prompt = "Natural warm sunlight on smiling woman turning softly.";
+        s1.first_frame_asset_id = p.assets[0].id;
+        p.shots.push_back(s1);
+
+        const std::string dstudio_path = directcut::path_to_utf8(tmp_dir / "测试工程.dstudio");
+        save_studio_file(dstudio_path, p);
+        const StudioProject loaded = load_studio_file(dstudio_path);
+        tr.check("project.dstudio_utf8_roundtrip",
+                 loaded.name == "AI 自媒体测试项目" &&
+                 loaded.assets.size() == 1 &&
+                 loaded.shots.size() == 1 &&
+                 loaded.assets[0].relative_path.has_value());
+    }
+
+    // 2. Model 200-step Undo/Redo + Atomic Transaction Rollback + Takes
+    {
+        StudioModel m(StudioProject::make_default("StateTest"));
+        const std::string a1 = m.add_asset(StudioAsset{.kind = AssetKind::Character, .name = "Hero", .file_path = "a.png"});
+        const std::string s1 = m.add_shot(StudioShot{.title = "Shot1", .mode = ShotMode::I2VA, .prompt = "Walks forward"});
+        tr.check("model.asset_and_shot_added", m.project().assets.size() == 1 && m.project().shots.size() == 1);
+
+        m.begin_transaction("batch");
+        m.update_shot(s1, nlohmann::json{{"title", "Mutated"}, {"steps", 4}});
+        m.add_shot(StudioShot{.title = "TempShot"});
+        tr.check("model.tx_rollback",
+                 m.rollback_transaction() &&
+                 m.project().shots.size() == 1 &&
+                 m.project().shots[0].title == "Shot1");
+
+        const std::string t1 = m.add_take(s1, ShotTake{.tier = QualityTier::Draft, .output_path = "draft.mp4"});
+        const std::string t2 = m.add_take(s1, ShotTake{.tier = QualityTier::BalancedLatentUp, .output_path = "refine.mp4"});
+        tr.check("model.multi_take_switch",
+                 m.project().shots[0].active_take_id == t2 &&
+                 m.set_active_take(s1, t1) &&
+                 m.project().shots[0].active_take_id == t1);
+
+        tr.check("model.undo_redo_cycle",
+                 m.undo() &&
+                 m.project().shots[0].active_take_id == t2 &&
+                 m.redo() &&
+                 m.project().shots[0].active_take_id == t1);
+
+        tr.check("model.delete_asset_cascades_refs", m.delete_asset(a1) && m.project().assets.empty());
+    }
+
+    // 3. Prompt Compiler: H3 17k+5 frame grid, 32px alignment, negative lint
+    {
+        tr.check("compiler.h3_frame_grid",
+                 align_h3_frames(49) == 56 &&
+                 align_h3_frames(56) == 56 &&
+                 align_h3_frames(90) == 90 &&
+                 align_h3_frames(500) == 362);
+
+        tr.check("compiler.dim_32px_alignment",
+                 align_dim_32(480) == 480 &&
+                 align_dim_32(272) == 288 &&
+                 align_dim_32(1080) == 1088 &&
+                 align_dim_32(544) == 544);
+
+        const auto bad = lint_h3_prompt("A quiet room with no music and no crying.", ShotMode::I2VA, 1.0);
+        const auto good = lint_h3_prompt("A quiet sunlit room with gentle breeze rustling curtains.", ShotMode::I2VA, 1.0);
+        tr.check("compiler.cfg1_negative_lint", !bad.ok && bad.issues.size() >= 2 && good.ok);
+    }
+
+    // 4. Ideogram / H3 / LatentUpscaler / SeedVR2 / Serve Deload Guard
+    {
+        TelaConfig cfg;
+        StudioAsset kf{.id = "kf1", .kind = AssetKind::Scene, .name = "kf", .file_path = "kf.png"};
+        StudioShot ideo_shot;
+        ideo_shot.mode = ShotMode::Image;
+        ideo_shot.width = 1024;
+        ideo_shot.height = 1024;
+        ideo_shot.prompt = "Sunlit portrait";
+        const auto ideo_args = build_tela_render_args(ideo_shot, QualityTier::Draft, cfg, "out.png", {kf});
+        tr.check("compiler.ideogram_no_preset_bug",
+                 !contains_arg(ideo_args, "--preset") &&
+                 contains_arg(ideo_args, "--checkpoint") &&
+                 contains_arg(ideo_args, cfg.ideogram_checkpoint));
+
+        StudioShot vid_shot;
+        vid_shot.mode = ShotMode::FL2VA;
+        vid_shot.frames = 49;
+        vid_shot.prompt = "Warm breeze portrait";
+        vid_shot.first_frame_asset_id = "kf1";
+        const auto lat_args = build_tela_render_args(vid_shot, QualityTier::BalancedLatentUp, cfg, "vid.mp4", {kf});
+        const auto sv7_args = build_tela_render_args(vid_shot, QualityTier::Refine7B, cfg, "vid_7b.mp4", {kf}, "6gb");
+        tr.check("compiler.latent_upscaler_and_7b_lab",
+                 contains_arg(lat_args, "--latent-upscaler") &&
+                 !contains_arg(lat_args, "--upscaler") &&
+                 contains_arg(sv7_args, "--upscaler") &&
+                 contains_arg(sv7_args, "--vram-budget") &&
+                 contains_arg(sv7_args, "6gb"));
+
+        const auto unsafe_srv = build_serve_payload_safe(vid_shot, true);
+        const auto safe_srv = build_serve_payload_safe(vid_shot, false);
+        tr.check("compiler.serve_deload_guard", !unsafe_srv.ok && safe_srv.ok && !safe_srv.payload.contains("upscaler"));
+    }
+
+    // 5. Execution Planner: 96GB split vs 8GB low-VRAM streaming
+    {
+        TelaHardwareInfo hw96{.ok = true, .gpu_name = "RTX PRO 6000", .total_vram_mib = 97859, .free_vram_mib = 95000};
+        TelaHardwareInfo hw8{.ok = true, .gpu_name = "RTX 4060", .total_vram_mib = 8192, .free_vram_mib = 7200};
+        const auto p96 = plan_execution(hw96);
+        const auto p8 = plan_execution(hw8);
+        tr.check("planner.96gb_vs_8gb",
+                 p96.mode == "high_vram_split_workers" &&
+                 p96.allow_concurrent_serve_and_upscale &&
+                 !p96.allow_pixel_upscaler_in_serve &&
+                 p8.mode == "low_vram_serial_budget" &&
+                 p8.recommended_vram_budget == "6gb");
+    }
+
+    // 6. DirectCut .room export & bidirectional verification
+    {
+        StudioProject p = StudioProject::make_default("RoomExportProject");
+        StudioShot s1{.code = "S01", .title = "Hook", .mode = ShotMode::FL2VA, .frames = 56, .fps = 24.0};
+        s1.takes.push_back(ShotTake{
+            .id = "t1", .tier = QualityTier::BalancedLatentUp,
+            .output_path = directcut::path_to_utf8(tmp_dir / "s01.mp4"),
+            .width = 1920, .height = 1088, .frames = 56, .duration_sec = 2.3333, .has_audio = true
+        });
+        StudioShot s2{.code = "S02", .title = "StillCard", .mode = ShotMode::Image};
+        s2.takes.push_back(ShotTake{
+            .id = "t2", .tier = QualityTier::Draft,
+            .output_path = directcut::path_to_utf8(tmp_dir / "s02.png"),
+            .width = 1024, .height = 1024, .duration_sec = 3.0, .has_audio = false
+        });
+        p.shots = {s1, s2};
+
+        const std::string room_path = directcut::path_to_utf8(tmp_dir / "exported.room");
+        const auto exp = DirectCutBridge::export_to_room(p, room_path);
+        std::string err;
+        const bool verified = exp.ok && DirectCutBridge::verify_room_roundtrip(room_path, 2, &err);
+        tr.check("bridge.directcut_room_roundtrip",
+                 verified && exp.exported_shots == 2 && exp.exported_video_clips == 2 &&
+                 exp.exported_audio_clips == 1 && exp.exported_markers == 2,
+                 err);
+    }
+
+    // 7. Perf log parser + live Tela doctor probe
+    {
+        const std::string sample_log =
+            "upscaler deloaded base generator (free_vram): upscaler_deload_base_mib=23286\n"
+            "[tela:perf] cuda_graph=ON load=0.01s enc=0.51s dit=3.40s vae=1.15s total=5.24s peak_vram=25.23GiB";
+        const auto perf = parse_tela_perf(sample_log);
+        tr.check("runtime.perf_parser",
+                 perf.deload_detected && perf.dit_s == "3.40s" && perf.peak_vram == "25.23GiB");
+
+        TelaRuntime rt;
+        const auto hw = rt.run_doctor();
+        tr.check("runtime.live_tela_doctor",
+                 hw.ok && hw.total_vram_mib > 0 && !hw.gpu_name.empty(),
+                 hw.error);
+    }
+
+    // 8. MCP Engine 38-tool catalog, JSON-RPC handshake, atomic rollback & DNS rebinding guard
+    {
+        const auto schemas = StudioMcpEngine::all_tool_schemas();
+        std::set<std::string> names;
+        for (const auto& t : schemas) names.insert(t.value("name", ""));
+        tr.check("mcp.schema_38_tools_unique",
+                 schemas.is_array() && schemas.size() == 38 && names.size() == 38,
+                 "got size=" + std::to_string(schemas.size()) + " unique=" + std::to_string(names.size()));
+
+        StudioMcpEngine engine(directcut::path_to_utf8(tmp_dir / "mcp_ws"));
+        const auto init_res = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"}});
+        const auto list_res = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}});
+        tr.check("mcp.jsonrpc_initialize_and_list",
+                 init_res.response["result"]["serverInfo"]["name"] == "directstudio" &&
+                 list_res.response["result"]["tools"].size() == 38);
+
+        engine.call_tool("new_studio_project", {{"name", "AtomicTest"}});
+        engine.call_tool("add_shot", {{"title", "InitialShot"}});
+        const auto bad_batch = engine.call_tool("batch_studio_ops", {
+            {"ops", nlohmann::json::array({
+                {{"tool", "add_shot"}, {"arguments", {{"title", "ShouldRollBack"}}}},
+                {{"tool", "non_existent_tool"}, {"arguments", nlohmann::json::object()}}
+            })}
+        });
+        const auto shots_after = engine.snapshot_project().shots;
+        tr.check("mcp.batch_atomic_rollback",
+                 bad_batch.value("isError", false) == true &&
+                 shots_after.size() == 1 &&
+                 shots_after[0].title == "InitialShot");
+
+        StudioMcpHttpServer srv(engine);
+        const bool started = srv.start(0);
+        bool guard_ok = false;
+        if (started) {
+            const std::string base = "http://127.0.0.1:" + std::to_string(srv.port());
+            const auto h_ok = http_get(base + "/health", {}, 2000);
+            const auto h_evil = http_get(base + "/health", {{"Host", "evil.example.com"}}, 2000);
+            const auto o_evil = http_get(base + "/health", {{"Origin", "https://evil.example.com"}}, 2000);
+            guard_ok = h_ok.ok() && (h_evil.status_code == 403) && (o_evil.status_code == 403) &&
+                       !StudioMcpHttpServer::is_loopback_host("evil.com") &&
+                       StudioMcpHttpServer::is_loopback_host("127.0.0.1:47921");
+            srv.stop();
+        }
+        tr.check("mcp.http_dns_rebinding_403", started && guard_ok);
+    }
+
+    fs::remove_all(tmp_dir, ec);
+    std::cout << "\nSTUDIO SELFTEST " << (tr.failed == 0 ? "OK" : "FAILED")
+              << " (" << tr.passed << "/" << (tr.passed + tr.failed) << " passed, "
+              << tr.failed << " failed)\n";
+    return tr.failed == 0 ? 0 : 1;
+}
+
+std::atomic<bool> g_stop_serve{false};
+
+void on_sig_stop(int) {
+    g_stop_serve.store(true, std::memory_order_release);
+}
+
+#ifdef _WIN32
+BOOL WINAPI on_ctrl_event(DWORD) {
+    g_stop_serve.store(true, std::memory_order_release);
+    return TRUE;
+}
+#endif
+
+int run_serve_cmd(const std::vector<std::string>& args) {
+    uint16_t port = directstudio::StudioMcpEngine::kDefaultPort;
+    std::string workspace;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--port" && i + 1 < args.size()) {
+            try { port = static_cast<uint16_t>(std::stoul(args[++i])); } catch (...) {}
+        } else if (args[i] == "--workspace" && i + 1 < args.size()) {
+            workspace = args[++i];
+        }
+    }
+
+    directstudio::StudioMcpEngine engine(workspace);
+    directstudio::StudioMcpHttpServer server(engine);
+    if (!server.start(port)) {
+        std::cerr << "Failed to bind DirectStudio MCP HTTP server on port " << port << "\n";
+        return 1;
+    }
+
+    std::signal(SIGINT, on_sig_stop);
+    std::signal(SIGTERM, on_sig_stop);
+#ifdef _WIN32
+    SetConsoleCtrlHandler(on_ctrl_event, TRUE);
+#endif
+
+    std::cout << "READY url=http://127.0.0.1:" << server.port() << "/mcp port=" << server.port() << std::endl;
+    while (!g_stop_serve.load(std::memory_order_acquire) && server.is_running()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    server.stop();
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    std::vector<std::string> args;
+    int wargc = 0;
+    if (LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
+        for (int i = 1; i < wargc; ++i) {
+            const std::wstring ws(wargv[i]);
+            const int n = WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
+            std::string s(n > 0 ? static_cast<size_t>(n) : 0, '\0');
+            if (n > 0) WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), s.data(), n, nullptr, nullptr);
+            args.push_back(std::move(s));
+        }
+        LocalFree(wargv);
+    } else {
+        args.assign(argv + 1, argv + argc);
+    }
+    (void)argc;
+    (void)argv;
+#else
+    std::vector<std::string> args(argv + 1, argv + argc);
+#endif
+    try {
+        if (std::find(args.begin(), args.end(), "--version") != args.end() ||
+            std::find(args.begin(), args.end(), "-v") != args.end()) {
+            std::cout << "DirectStudio CLI v1.0.0 — Copyright (c) 2026 方知微 (Fang Zhiwei) (@superfang119)\n"
+                      << "License: GPL-3.0-or-later OR Commercial (see LICENSE & COMMERCIAL_LICENSE.md)\n";
+            return 0;
+        }
+        if (args.empty() || std::find(args.begin(), args.end(), "--selftest") != args.end()) {
+            return run_selftest_cmd();
+        }
+        if (std::find(args.begin(), args.end(), "--doctor") != args.end()) {
+            return run_doctor_cmd();
+        }
+        if (std::find(args.begin(), args.end(), "--serve") != args.end()) {
+            return run_serve_cmd(args);
+        }
+        if (std::find(args.begin(), args.end(), "--mcp") != args.end()) {
+            std::string workspace;
+            for (size_t i = 0; i + 1 < args.size(); ++i) {
+                if (args[i] == "--workspace") workspace = args[i + 1];
+            }
+            directstudio::StudioMcpEngine engine(workspace);
+            return directstudio::run_studio_mcp_stdio(engine);
+        }
+        std::cout << "DirectStudio CLI v1.0.0 — Copyright (c) 2026 方知微 (Fang Zhiwei) (@superfang119)\n"
+                  << "License: GPL-3.0-or-later OR Commercial (see LICENSE & COMMERCIAL_LICENSE.md)\n"
+                  << "Usage: directstudio-cli [--version | --selftest | --doctor | --serve [--port N] [--workspace DIR] | --mcp [--workspace DIR]]\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Fatal exception: " << e.what() << "\n";
+        return 1;
+    }
+}

@@ -1,0 +1,87 @@
+# DirectStudio — Windows Electron Builder Distribution Configuration (GPL-3.0-or-later)
+# Isolated output directory (`../../dist-studio`) so DirectCut's `dist/` is never touched.
+# Build command (from repository root, after native/addon/studio build):
+#   pnpm studio:dist:win
+
+appId: app.directstudio.desktop
+productName: DirectStudio
+copyright: "Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio Contributors (GPL-3.0-or-later)"
+asar: true
+compression: maximum
+electronVersion: 35.2.0
+
+directories:
+  output: ../../dist-studio
+  buildResources: build
+
+files:
+  - out/**/*
+  - package.json
+  - "!**/*.map"
+  - "!**/*.tsbuildinfo"
+
+fileAssociations:
+  - ext: dstudio
+    name: DirectStudio Project
+    description: DirectStudio Single-File AI Production Project (.dstudio)
+    role: Editor
+
+extraResources:
+  - from: ../..
+    to: licenses
+    filter:
+      - LICENSE
+      - COMMERCIAL_LICENSE.md
+      - TRADEMARKS.md
+      - THIRD_PARTY_NOTICES.md
+
+win:
+  icon: build/icon.ico
+  executableName: DirectStudio
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  signAndEditExecutable: false
+  extraResources:
+    - from: ../../native/build-studio-addon/Release
+      to: native
+      filter:
+        - directstudio_core.node
+    - from: ../../native/build-studio/studio_cli/Release
+      to: native
+      filter:
+        - directstudio-cli.exe
+    - from: ../../third_party/ffmpeg/bin
+      to: native
+      filter:
+        - ffmpeg.exe
+        - ffprobe.exe
+        - "avcodec-*.dll"
+        - "avdevice-*.dll"
+        - "avfilter-*.dll"
+        - "avformat-*.dll"
+        - "avutil-*.dll"
+        - "swresample-*.dll"
+        - "swscale-*.dll"
+    - from: ../../third_party/ffmpeg
+      to: licenses/ffmpeg-lgpl
+      filter:
+        - LICENSE.txt
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: DirectStudio
+  license: ../../LICENSE
+  deleteAppDataOnUninstall: false
+  artifactName: "${productName}-${version}-win-${arch}-setup.${ext}"
+
+portable:
+  artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"

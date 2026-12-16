@@ -1,0 +1,54 @@
+# Dependencies & caches
+node_modules/
+.pnpm-store/
+third_party/
+
+# Native builds
+native/build/
+native/build-addon/
+native/build-studio/
+native/build-studio-addon/
+native/out/
+build/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.so
+*.dylib
+*.node
+*.exe
+
+# Electron / Vite outputs
+apps/studio/out/
+apps/studio/dist/
+apps/studio/release/
+dist/
+dist-studio/
+out/
+
+# Logs, media artifacts & temp
+*.log
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+outputs/
+test-output/
+tmp/
+*.cache.json
+*.mp4
+*.mov
+*.wav
+
+# IDE
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.user
+*.suo

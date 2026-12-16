@@ -1,0 +1,71 @@
+// Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
+// Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "directstudio/studio_types.hpp"
+
+namespace directstudio {
+
+struct LintIssue {
+    std::string severity; // "error" | "warning"
+    std::string rule;
+    std::string message;
+    std::string suggestion;
+};
+
+struct PromptLintResult {
+    bool ok = true;
+    std::vector<LintIssue> issues;
+};
+
+struct ServePayloadResult {
+    bool ok = true;
+    std::string error;
+    nlohmann::json payload = nlohmann::json::object();
+};
+
+/// Aligns H3 video frame count to the valid `17k + 5` grid inside [5, 362].
+int align_h3_frames(int frames);
+
+/// Aligns pixel dimension to a positive multiple of 32 (required by --latent-upscaler and H3).
+int align_dim_32(int dim);
+
+/// Runs deterministic H3/Tela static prompt checks (CFG=1.0 negative phrases, empty prompt, etc.).
+PromptLintResult lint_h3_prompt(const std::string& prompt, ShotMode mode, double cfg = 1.0);
+
+/// Builds CLI arguments for `tela render` with empirical guardrails applied:
+/// - Never emits `--preset ideogram4.6`
+/// - Emits explicit LoRA `:fold` paths for Ideogram
+/// - Enforces `--latent-upscaler` or `SeedVR2 7B :color-fix=lab` per tier
+/// - Injects `--vram-budget` when low-VRAM mode is selected
+std::vector<std::string> build_tela_render_args(
+    const StudioShot& shot,
+    QualityTier tier,
+    const TelaConfig& cfg,
+    const std::string& output_path,
+    const std::vector<StudioAsset>& assets,
+    const std::string& vram_budget_override = {});
+
+/// Builds CLI arguments for standalone 2D/3D upscaling (`tela render -i <in> --upscaler ... -o <out>`).
+std::vector<std::string> build_tela_upscale_args(
+    const std::string& input_path,
+    const std::string& engine, // "relayvsr_x2" | "relayvsr_x4" | "seedvr2_7b"
+    const TelaConfig& cfg,
+    const std::string& output_path,
+    int interval = 15,
+    const std::string& color_fix = "lab",
+    const std::string& vram_budget_override = {});
+
+/// Builds an HTTP JSON payload for `tela serve` (/v1/images/generations or /v1/videos).
+/// Explicitly FORBIDS pixel `upscaler` inside serve generation requests to prevent `deloaded base generator`.
+ServePayloadResult build_serve_payload_safe(
+    const StudioShot& shot,
+    bool allow_upscaler_in_serve = false);
+
+} // namespace directstudio

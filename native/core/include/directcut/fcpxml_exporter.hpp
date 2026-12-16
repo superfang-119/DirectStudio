@@ -1,0 +1,19 @@
+// Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectCut
+// Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
+
+#pragma once
+
+#include <string>
+
+#include "directcut/types.hpp"
+
+namespace directcut {
+
+/// Generates a complete Final Cut Pro XML 1.10 (FCPXML 1.10) document string compatible with
+/// Final Cut Pro and DaVinci Resolve. Faithfully matches Editroom `FCPXMLExporter.swift`.
+std::string generate_fcpxml_1_10(const Project& project, const std::string& title = "Untitled");
+
+/// Writes the project timeline to `output_path` as UTF-8 FCPXML 1.10.
+bool export_fcpxml_1_10(const Project& project, const std::string& title, const std::string& output_path, std::string* err_out = nullptr);
+
+} // namespace directcut
