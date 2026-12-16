@@ -92,6 +92,9 @@ std::string build_tela_upscaler_spec_string(
     const TelaConfig& cfg,
     const UpscaleOptions& opts);
 
+/// Scans TELA_MODELS / COMFYUI_MODELS / TelaConfig directories for Fun ControlNet Union.
+std::string resolve_controlnet_union_path(const TelaConfig& cfg);
+
 /// Aligns H3 video frame count to the valid `17k + 5` grid inside [5, 362].
 int align_h3_frames(int frames);
 

@@ -381,6 +381,28 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             const std::string lid = args.at("lastFrameAssetId").get<std::string>();
             if (!lid.empty()) s.last_frame_asset_id = lid;
         }
+        if (args.contains("motionVideoAssetId") && args.at("motionVideoAssetId").is_string()) {
+            const std::string mid = args.at("motionVideoAssetId").get<std::string>();
+            if (!mid.empty()) s.motion_video_asset_id = mid;
+        }
+        if (args.contains("motionVideoPath") && args.at("motionVideoPath").is_string()) {
+            s.motion_video_path = args.at("motionVideoPath").get<std::string>();
+        }
+        if (args.contains("motionEngine") && args.at("motionEngine").is_string()) {
+            s.motion_engine = args.at("motionEngine").get<std::string>();
+        }
+        if (args.contains("motionStrength") && args.at("motionStrength").is_number()) {
+            s.motion_strength = std::clamp(args.at("motionStrength").get<double>(), 0.1, 2.0);
+        }
+        if (args.contains("motionEndPct") && args.at("motionEndPct").is_number()) {
+            s.motion_end_pct = std::clamp(args.at("motionEndPct").get<double>(), 0.1, 1.0);
+        }
+        if (args.contains("motionAudioMode") && args.at("motionAudioMode").is_string()) {
+            s.motion_audio_mode = args.at("motionAudioMode").get<std::string>();
+        }
+        if (args.contains("refCacheDna") && args.at("refCacheDna").is_boolean()) {
+            s.ref_cache_dna = args.at("refCacheDna").get<bool>();
+        }
         const int idx = args.value("insertIndex", -1);
         std::lock_guard<std::mutex> lk(mu_);
         const std::string id = model_.add_shot(std::move(s), idx);
@@ -437,6 +459,16 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             refs = existing->refs;
         }
         model_.bind_shot_refs(id, ff, lf, refs);
+        nlohmann::json extra_patch = nlohmann::json::object();
+        if (args.contains("motionVideoAssetId") && args.at("motionVideoAssetId").is_string()) {
+            extra_patch["motionVideoAssetId"] = args.at("motionVideoAssetId").get<std::string>();
+        }
+        if (args.contains("motionVideoPath") && args.at("motionVideoPath").is_string()) {
+            extra_patch["motionVideoPath"] = args.at("motionVideoPath").get<std::string>();
+        }
+        if (!extra_patch.empty()) {
+            model_.update_shot(id, extra_patch);
+        }
         return tool_ok({{"ok", true}, {"shot", to_json(*model_.project().find_shot(id))}});
     }
 

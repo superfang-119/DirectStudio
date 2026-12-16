@@ -60,16 +60,133 @@ nlohmann::json job_to_json(const RenderJobRecord& j) {
         {"logPath", j.log_path},
         {"wallSec", j.wall_sec},
         {"error", j.error},
-        {"perf", {
-            {"load", j.perf.load_s},
-            {"enc", j.perf.enc_s},
-            {"dit", j.perf.dit_s},
-            {"vae", j.perf.vae_s},
-            {"total", j.perf.total_s},
-            {"peakVram", j.perf.peak_vram},
-            {"deloadDetected", j.perf.deload_detected}
-        }}
+            {"perf", {
+                {"load", j.perf.load_s},
+                {"enc", j.perf.enc_s},
+                {"dit", j.perf.dit_s},
+                {"vae", j.perf.vae_s},
+                {"total", j.perf.total_s},
+                {"peakVram", j.perf.peak_vram},
+                {"deloadDetected", j.perf.deload_detected}
+            }}
+        };
+    }
+
+bool ensure_canny_control_video(
+    const std::string& src_video,
+    int w,
+    int h,
+    const std::string& cache_dir,
+    std::string& out_path,
+    std::string& err) {
+    const std::string key = src_video + "|" + std::to_string(w) + "x" + std::to_string(h);
+    const size_t hv = std::hash<std::string>{}(key);
+    std::ostringstream oss;
+    oss << std::hex << hv;
+    const fs::path cp = directcut::utf8_to_path(cache_dir) / ("canny_" + oss.str() + "_" + std::to_string(w) + "x" + std::to_string(h) + ".mp4");
+    out_path = directcut::path_to_utf8(cp);
+
+    std::error_code ec;
+    if (fs::exists(cp, ec) && fs::file_size(cp, ec) > 1024) {
+        return true;
+    }
+    if (cp.has_parent_path()) {
+        fs::create_directories(cp.parent_path(), ec);
+    }
+
+    std::ostringstream vf;
+    vf << "scale=" << w << ":" << h
+       << ":force_original_aspect_ratio=decrease,pad=" << w << ":" << h
+       << ":(ow-iw)/2:(oh-ih)/2,edgedetect=low=0.1:high=0.3:mode=canny,format=yuv420p";
+
+    const std::string ffmpeg_bin = resolve_ffmpeg_executable();
+    const std::vector<std::vector<std::string>> encs = {
+        {"-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18"},
+        {"-c:v", "libopenh264", "-b:v", "8M"},
+        {"-c:v", "mpeg4", "-q:v", "3"}
     };
+    ProcessRunResult fr;
+    for (const auto& vc : encs) {
+        std::vector<std::string> fargs = {"-y", "-i", src_video, "-vf", vf.str(), "-an"};
+        fargs.insert(fargs.end(), vc.begin(), vc.end());
+        fargs.push_back(out_path);
+        fr = run_external_process(ffmpeg_bin, fargs, {}, {}, 120, nullptr);
+        if (fr.exit_code == 0 && fs::exists(cp, ec) && fs::file_size(cp, ec) > 1024) {
+            return true;
+        }
+    }
+    err = "FFmpeg Canny edge extraction failed: " + fr.output;
+    return false;
+}
+
+bool prepare_shot_for_render(
+    StudioShot& shot,
+    QualityTier tier,
+    const TelaConfig& cfg,
+    const std::vector<StudioAsset>& assets,
+    const std::string& cache_dir,
+    std::string& err) {
+    auto find_asset = [&](const std::string& id) -> const StudioAsset* {
+        for (const auto& a : assets) {
+            if (a.id == id) return &a;
+        }
+        return nullptr;
+    };
+
+    if (shot.mode == ShotMode::I2VA || shot.mode == ShotMode::FL2VA) {
+        const std::string ffid = shot.first_frame_asset_id.value_or("");
+        const auto* fa = ffid.empty() ? nullptr : find_asset(ffid);
+        if (!fa || fa->file_path.empty() || !fs::exists(directcut::utf8_to_path(fa->file_path))) {
+            err = "Mode " + to_string(shot.mode) + " requires a valid bound firstFrameAssetId";
+            return false;
+        }
+    }
+
+    if (shot.mode == ShotMode::Motion2VA) {
+        std::string motion_src = shot.motion_video_path;
+        if (motion_src.empty() && shot.motion_video_asset_id.has_value()) {
+            if (const auto* ma = find_asset(*shot.motion_video_asset_id)) {
+                motion_src = ma->file_path;
+            }
+        }
+        if (motion_src.empty() || !fs::exists(directcut::utf8_to_path(motion_src))) {
+            err = "Motion2VA requires an existing motionVideoAssetId or motionVideoPath";
+            return false;
+        }
+        shot.motion_video_path = motion_src;
+
+        if (shot.motion_engine == "controlnet_canny") {
+            const std::string cn = resolve_controlnet_union_path(cfg);
+            if (cn.empty()) {
+                err = "Fun ControlNet Union weights not found (diffusion/model_patches/minimax_h3_fun_controlnet_union_pruned_*.safetensors)";
+                return false;
+            }
+            const bool is_square = (shot.width > 0 && shot.height > 0 && std::abs(shot.width - shot.height) <= 64);
+            int w = 960, h = 544;
+            if (tier == QualityTier::Native1080p) {
+                if (is_square) { w = 1344; h = 1344; }
+                else if (shot.height > shot.width && shot.width > 0) { w = 1088; h = 1920; }
+                else { w = 1920; h = 1088; }
+            } else if (is_square) {
+                w = 736; h = 736;
+            } else if (shot.height > shot.width && shot.width > 0) {
+                w = 544; h = 960;
+            }
+            std::string canny_path;
+            if (!ensure_canny_control_video(motion_src, w, h, cache_dir, canny_path, err)) {
+                return false;
+            }
+            shot.motion_video_path = canny_path;
+        } else if (shot.motion_audio_mode == "forced") {
+            const MediaProbeInfo mp = probe_media_file(motion_src, false);
+            const int aligned_f = align_h3_frames(shot.frames);
+            const double target_dur = static_cast<double>(aligned_f) / (shot.fps > 0.0 ? shot.fps : 24.0);
+            if (!mp.ok || !mp.has_audio || (mp.duration_sec > 0.0 && mp.duration_sec + 0.15 < target_dur)) {
+                shot.motion_audio_mode = "generate";
+            }
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -262,6 +379,10 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             make_upscaler_json("seedvr2_7b_sharp", "SeedVR2 7B Sharp", "7B 高频锐化增强版（需额外放置完整 7B Sharp 权重文件）", "极限高频细节与商业广告特写", true, cfg.seedvr2_7b_sharp_checkpoint)
         });
 
+        const std::string cn_union = resolve_controlnet_union_path(cfg);
+        const bool has_fl2va = is_ckpt_available(cfg.h3_fl2va_checkpoint);
+        const bool has_ref2va = is_ckpt_available(cfg.h3_ref2va_checkpoint);
+
         return tool_ok({
             {"telaExe", runtime_.config().tela_exe},
             {"telaVersion", hw.tela_version},
@@ -275,6 +396,15 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             {"missingComponents", hw.missing_components},
             {"imageModels", img_models},
             {"upscalerModels", upscaler_models},
+            {"videoCapabilities", {
+                {"t2va", has_fl2va},
+                {"i2va", has_fl2va},
+                {"fl2va", has_fl2va},
+                {"ref2va", has_ref2va},
+                {"motion2vaOmniref", has_ref2va},
+                {"motion2vaControlnet", has_ref2va && !cn_union.empty()},
+                {"controlnetUnionPath", cn_union}
+            }},
             {"discoveredCheckpoints", ckpts_json},
             {"discoveredLoras", loras_json},
             {"executionPlan", {
@@ -729,6 +859,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         std::vector<StudioAsset> assets;
         std::string out_path;
         std::string log_path;
+        std::string cache_dir;
         {
             std::lock_guard<std::mutex> lk(mu_);
             const auto* s = model_.project().find_shot(shot_id);
@@ -742,11 +873,16 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 ? resolve_work_path(make_unique_stem(shot.code + "_" + to_string(tier)) + ext, "renders")
                 : resolve_work_path(req_out, "renders");
             log_path = out_path + ".log";
+            cache_dir = resolve_work_path("", "cache");
         }
 
         const auto lr = lint_h3_prompt(shot.prompt, shot.mode, 1.0);
         if (!lr.ok) {
             return tool_error("Prompt lint failed before render: " + lr.issues[0].message);
+        }
+        std::string prep_err;
+        if (!prepare_shot_for_render(shot, tier, cfg, assets, cache_dir, prep_err)) {
+            return tool_error(prep_err);
         }
         const auto render_args = build_tela_render_args(shot, tier, cfg, out_path, assets, vram_ov);
         const std::string job_id = job_queue_.enqueue_cli_job(
@@ -923,20 +1059,33 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             target_ids = args.at("shotIds").get<std::vector<std::string>>();
         }
 
-        std::vector<std::string> queued_jobs;
+        struct BatchItem { StudioShot shot; std::string out_path; };
+        std::vector<BatchItem> items;
+        TelaConfig cfg;
+        std::vector<StudioAsset> assets;
+        std::string cache_dir;
         {
             std::lock_guard<std::mutex> lk(mu_);
-            const auto& cfg = model_.project().tela_config;
-            const auto& assets = model_.project().assets;
+            cfg = model_.project().tela_config;
+            assets = model_.project().assets;
+            cache_dir = resolve_work_path("", "cache");
             for (const auto& s : model_.project().shots) {
                 if (!target_ids.empty() && std::find(target_ids.begin(), target_ids.end(), s.id) == target_ids.end()) {
                     continue;
                 }
                 const std::string ext = (s.mode == ShotMode::Image) ? ".png" : ".mp4";
                 const std::string out_path = resolve_work_path(make_unique_stem(s.code + "_" + to_string(tier)) + ext, "renders");
-                const auto rargs = build_tela_render_args(s, tier, cfg, out_path, assets);
-                queued_jobs.push_back(job_queue_.enqueue_cli_job(s.id, s.code + " batch", tier, rargs, out_path, out_path + ".log"));
+                items.push_back({s, out_path});
             }
+        }
+        std::vector<std::string> queued_jobs;
+        for (auto& it : items) {
+            std::string prep_err;
+            if (!prepare_shot_for_render(it.shot, tier, cfg, assets, cache_dir, prep_err)) {
+                return tool_error(it.shot.code + ": " + prep_err);
+            }
+            const auto rargs = build_tela_render_args(it.shot, tier, cfg, it.out_path, assets);
+            queued_jobs.push_back(job_queue_.enqueue_cli_job(it.shot.id, it.shot.code + " batch", tier, rargs, it.out_path, it.out_path + ".log"));
         }
         if (wait) {
             job_queue_.wait_all();

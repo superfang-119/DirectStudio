@@ -33,6 +33,7 @@
 AI video workflows break when asset cards, prompt pitfall checks, VRAM scheduling, multi-take comparison, and NLE handoff live in scattered Python scripts. **DirectStudio** is the AI pre-production & generation companion to **[DirectCut](https://github.com/superfang-119/DirectCut)**, engineered in **C++20 + Node-API v8 + Electron 35 + React 19** so both creators and AI agents share the exact same live workspace.
 
 - 🤖 **38 / 38 Full-Software MCP (`Streamable HTTP :47921/mcp` + `--mcp` Stdio)**: Create projects, generate multi-model 3-card assets, bake RefMod weights, compile pitfall-safe prompts, render Draft/Refine takes, run FFmpeg QA, and hand off directly to DirectCut—all protected by atomic batch rollback and HTTP `403` DNS Rebinding defense.
+- 🎞️ **Four Complete AI Video Modes (T2VA · I2VA/FL2VA · Ref2VA · Motion2VA)**: Switch seamlessly inside the Director Inspector between pure **Text-to-Video (`t2va`)**, **Image-to-Video (`i2va` / `fl2va` first/last-frame lock)**, **Reference-to-Video (`ref2va` multi-card `<Picture N>` + `<RefMod>` + `--ref-cache dna`)**, and **Motion-Reference-to-Video (`motion2va`)** with dual motion drivers (**OmniRef `0.25mp` video rhythm + audio sync** and **Fun ControlNet Union** with automatic FFmpeg Canny edge extraction).
 - 🎨 **Dedicated AI Image Studio (Text-to-Image & Image Editing × Resolution Tiers × 8 Aspect Ratios)**: Switch between Video Production and a 3-column AI Image Darkroom natively supporting **[MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)** and **[Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)** across `INT8` / `BF16` / `W4A8` / `NVFP4` weights, supporting both **Text-to-Image (`t2i`)** and **Instruction Editing (`--ref` / Ideogram `--snapback on`) + Brush Mask Inpainting (`--canvas` + `--mask` + `--denoise`)** with before/after split-wipe comparison, **720p / 1K / 1.5K / 2K / Custom** resolution tiers, **8 aspect ratios** (`1:1`, `16:9`, `9:16`, `3:4`, `4:3`, `2:3`, `3:2`, `21:9`), one-click upscaling, RefMod baking, and direct `I2VA` shot handoff.
 
 ### Supported Open-Weight Image Models (`TELA_MODELS` / `COMFYUI_MODELS`)
@@ -136,10 +137,10 @@ pnpm dist:win
 
 | Gate | Command | Scope |
 |---|---|---|
-| C++20 Core & MCP Self-Test | `pnpm selftest` | `25/25` (`.dstudio` UTF-8 roundtrip, multi-model & edit routing, RelayVSR/SeedVR2 bundle & specs, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
+| C++20 Core & MCP Self-Test | `pnpm selftest` | `26/26` (`.dstudio` UTF-8 roundtrip, 4 video modes & Motion2VA ControlNet/OmniRef compiler, multi-model & edit routing, RelayVSR/SeedVR2 bundle & specs, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
 | Frontend Unit Tests | `pnpm test:unit` | `5/5` (frame/32px alignment, resolution×ratio matrix, CFG=1.0 negative detector, media URL & MCP config builder) |
 | Full MCP + Tela E2E | `pnpm test:mcp` | `38/38` tool coverage (`100%`, zero missing) + Stdio parity |
-| CDP Click-Level UI E2E | `pnpm test:ui` | `14/14` real clicks, Image Studio + Upscale Studio (RelayVSR & SeedVR2), Kitty preview modal, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
+| CDP Click-Level UI E2E | `pnpm test:ui` | `15/15` real clicks, 4 video modes + Motion2VA UI, Image Studio + Upscale Studio (RelayVSR & SeedVR2), Kitty preview modal, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
 
 - `native/core/` — Shared lossless `.room` / `.dcut` serialization & verification (`directcut_core_lib`)
 - `native/studio/` — C++20 project state machine, H3/Tela prompt compiler, `TelaRuntime` (`WinHTTP` + `JobObject`), DirectCut bridge

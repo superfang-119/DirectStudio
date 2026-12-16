@@ -2,7 +2,7 @@
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
 export type AssetKind = 'character' | 'prop' | 'scene' | 'refmod' | 'audio'
-export type ShotMode = 'image' | 't2va' | 'i2va' | 'fl2va' | 'ref2va' | 'upscale_only'
+export type ShotMode = 'image' | 't2va' | 'i2va' | 'fl2va' | 'ref2va' | 'motion2va' | 'upscale_only'
 export type QualityTier = 'draft' | 'balanced_latent_up' | 'native_1080p' | 'refine_7b'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type WorkspaceMode = 'video' | 'image' | 'upscale'
@@ -131,6 +131,13 @@ export interface StudioShot {
   generateAudio: boolean
   firstFrameAssetId?: string
   lastFrameAssetId?: string
+  motionVideoAssetId?: string
+  motionVideoPath?: string
+  motionEngine?: 'omniref_motion' | 'controlnet_canny'
+  motionStrength?: number
+  motionEndPct?: number
+  motionAudioMode?: 'forced' | 'generate' | 'none'
+  refCacheDna?: boolean
   refs: ShotRefBinding[]
   dials: string[]
   takes: ShotTake[]
@@ -230,6 +237,15 @@ export interface TelaHardwareStatus {
   missingComponents: string[]
   imageModels?: ImageModelDescriptor[]
   upscalerModels?: UpscalerModelDescriptor[]
+  videoCapabilities?: {
+    t2va: boolean
+    i2va: boolean
+    fl2va: boolean
+    ref2va: boolean
+    motion2vaOmniref: boolean
+    motion2vaControlnet: boolean
+    controlnetUnionPath?: string
+  }
   discoveredCheckpoints?: DiscoveredModelInfo[]
   discoveredLoras?: DiscoveredModelInfo[]
   executionPlan: {

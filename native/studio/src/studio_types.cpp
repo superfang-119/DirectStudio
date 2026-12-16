@@ -93,6 +93,7 @@ std::string to_string(ShotMode v) {
         case ShotMode::I2VA:        return "i2va";
         case ShotMode::FL2VA:       return "fl2va";
         case ShotMode::Ref2VA:      return "ref2va";
+        case ShotMode::Motion2VA:   return "motion2va";
         case ShotMode::UpscaleOnly: return "upscale_only";
     }
     return "fl2va";
@@ -105,6 +106,7 @@ std::optional<ShotMode> parse_shot_mode(const std::string& s) {
     if (k == "i2va" || k == "i2v")                 return ShotMode::I2VA;
     if (k == "fl2va" || k == "fl2v")               return ShotMode::FL2VA;
     if (k == "ref2va" || k == "ref2v")             return ShotMode::Ref2VA;
+    if (k == "motion2va" || k == "motion2v" || k == "motion" || k == "action") return ShotMode::Motion2VA;
     if (k == "upscale_only" || k == "upscale")     return ShotMode::UpscaleOnly;
     return std::nullopt;
 }
@@ -383,6 +385,13 @@ nlohmann::json to_json(const StudioShot& s) {
     j["generateAudio"] = s.generate_audio;
     if (s.first_frame_asset_id.has_value()) j["firstFrameAssetId"] = *s.first_frame_asset_id;
     if (s.last_frame_asset_id.has_value())  j["lastFrameAssetId"] = *s.last_frame_asset_id;
+    if (s.motion_video_asset_id.has_value()) j["motionVideoAssetId"] = *s.motion_video_asset_id;
+    if (!s.motion_video_path.empty()) j["motionVideoPath"] = s.motion_video_path;
+    if (!s.motion_engine.empty() && s.motion_engine != "omniref_motion") j["motionEngine"] = s.motion_engine;
+    j["motionStrength"] = s.motion_strength;
+    j["motionEndPct"] = s.motion_end_pct;
+    if (!s.motion_audio_mode.empty() && s.motion_audio_mode != "forced") j["motionAudioMode"] = s.motion_audio_mode;
+    if (s.ref_cache_dna) j["refCacheDna"] = true;
     j["refs"] = nlohmann::json::array();
     for (const auto& r : s.refs) j["refs"].push_back(to_json(r));
     j["dials"] = s.dials;
@@ -428,6 +437,13 @@ StudioShot shot_from_json(const nlohmann::json& j) {
     read_opt(j, "generateAudio", s.generate_audio);
     if (j.contains("firstFrameAssetId") && j.at("firstFrameAssetId").is_string()) s.first_frame_asset_id = j.at("firstFrameAssetId").get<std::string>();
     if (j.contains("lastFrameAssetId") && j.at("lastFrameAssetId").is_string())   s.last_frame_asset_id = j.at("lastFrameAssetId").get<std::string>();
+    if (j.contains("motionVideoAssetId") && j.at("motionVideoAssetId").is_string()) s.motion_video_asset_id = j.at("motionVideoAssetId").get<std::string>();
+    read_opt(j, "motionVideoPath", s.motion_video_path);
+    read_opt(j, "motionEngine", s.motion_engine);
+    read_opt(j, "motionStrength", s.motion_strength);
+    read_opt(j, "motionEndPct", s.motion_end_pct);
+    read_opt(j, "motionAudioMode", s.motion_audio_mode);
+    read_opt(j, "refCacheDna", s.ref_cache_dna);
     if (j.contains("refs") && j.at("refs").is_array()) {
         for (const auto& r : j.at("refs")) s.refs.push_back(ref_binding_from_json(r));
     }
@@ -478,6 +494,7 @@ nlohmann::json to_json(const TelaConfig& c) {
         {"seedvr27bCheckpoint", c.seedvr2_7b_checkpoint},
         {"seedvr27bSharpCheckpoint", c.seedvr2_7b_sharp_checkpoint},
         {"seedvr2Vae", c.seedvr2_vae},
+        {"funControlnetUnion", c.fun_controlnet_union},
         {"vramBudget", c.vram_budget},
         {"preloadCodecs", c.preload_codecs},
         {"defaultServePort", c.default_serve_port},
@@ -513,6 +530,7 @@ TelaConfig tela_config_from_json(const nlohmann::json& j) {
     read_opt(j, "seedvr27bCheckpoint", c.seedvr2_7b_checkpoint);
     read_opt(j, "seedvr27bSharpCheckpoint", c.seedvr2_7b_sharp_checkpoint);
     read_opt(j, "seedvr2Vae", c.seedvr2_vae);
+    read_opt(j, "funControlnetUnion", c.fun_controlnet_union);
     read_opt(j, "vramBudget", c.vram_budget);
     read_opt(j, "preloadCodecs", c.preload_codecs);
     read_opt(j, "defaultServePort", c.default_serve_port);

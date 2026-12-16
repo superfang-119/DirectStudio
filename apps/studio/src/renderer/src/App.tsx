@@ -225,28 +225,66 @@ export const App: React.FC = () => {
     if (p) await runAction('import_asset', { path: p, kind }, '资产已导入')
   }
 
-  const handleBindShot = async (asset: StudioAsset, role: 'first_frame' | 'last_frame' | 'ref') => {
+  const handleBindShot = async (asset: StudioAsset, role: 'first_frame' | 'last_frame' | 'ref' | 'motion') => {
     if (!selectedShot) return
     if (role === 'first_frame') {
       await runAction('bind_shot_refs', { shotId: selectedShot.id, firstFrameAssetId: asset.id }, `已绑定首帧: ${asset.name}`)
     } else if (role === 'last_frame') {
       await runAction('bind_shot_refs', { shotId: selectedShot.id, lastFrameAssetId: asset.id }, `已绑定尾帧: ${asset.name}`)
+    } else if (role === 'motion') {
+      await runAction('bind_shot_refs', { shotId: selectedShot.id, motionVideoAssetId: asset.id, motionVideoPath: asset.filePath }, undefined, false)
+      await runAction('update_shot', { shotId: selectedShot.id, patch: { mode: 'motion2va' } }, `已设为参考动作视频 (Motion2VA): ${asset.name}`)
     } else {
-      const nextRefs = [...selectedShot.refs, { assetId: asset.id, role: asset.kind === 'audio' ? 'audio' : 'ref', sizeMode: 'match', strength: 0.8 }]
+      const nextRefs = [...selectedShot.refs, { assetId: asset.id, role: asset.kind === 'audio' ? 'audio' : asset.kind === 'refmod' ? 'refmod' : 'ref', sizeMode: 'match', strength: 0.85 }]
       await runAction('bind_shot_refs', { shotId: selectedShot.id, refs: nextRefs }, `已绑定参考槽: ${asset.name}`)
     }
   }
 
-  const handleClearRef = async (shotId: string, role: 'first_frame' | 'last_frame' | 'ref_index', index?: number) => {
+  const handleClearRef = async (shotId: string, role: 'first_frame' | 'last_frame' | 'motion' | 'ref_index', index?: number) => {
     const shot = shots.find((s) => s.id === shotId)
     if (!shot) return
     if (role === 'first_frame') {
       await runAction('bind_shot_refs', { shotId, firstFrameAssetId: '' }, '已清除首帧', false)
     } else if (role === 'last_frame') {
       await runAction('bind_shot_refs', { shotId, lastFrameAssetId: '' }, '已清除尾帧', false)
+    } else if (role === 'motion') {
+      await runAction('bind_shot_refs', { shotId, motionVideoAssetId: '', motionVideoPath: '' }, '已清除参考动作视频', false)
     } else if (role === 'ref_index' && typeof index === 'number') {
       const nextRefs = shot.refs.filter((_, i) => i !== index)
       await runAction('bind_shot_refs', { shotId, refs: nextRefs }, '已移除参考槽', false)
+    }
+  }
+
+  const handlePickAndBindImage = async (shotId: string, role: 'first_frame' | 'last_frame' | 'ref') => {
+    const p = await window.directStudio.pickFile({
+      title: '选择本地参考图片',
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+    })
+    if (!p) return
+    const imp = await runAction<{ assetId: string }>('import_asset', { path: p, kind: role === 'first_frame' ? 'character' : 'scene' }, undefined, false)
+    if (!imp?.assetId) return
+    if (role === 'first_frame') {
+      await runAction('bind_shot_refs', { shotId, firstFrameAssetId: imp.assetId }, '已导入并绑定首帧')
+    } else if (role === 'last_frame') {
+      await runAction('bind_shot_refs', { shotId, lastFrameAssetId: imp.assetId }, '已导入并绑定尾帧')
+    } else {
+      const shot = shots.find((s) => s.id === shotId)
+      const nextRefs = [...(shot?.refs || []), { assetId: imp.assetId, role: 'ref', sizeMode: 'match', strength: 1.0 }]
+      await runAction('bind_shot_refs', { shotId, refs: nextRefs }, '已导入并绑定参考图')
+    }
+  }
+
+  const handlePickMotionVideo = async (shotId: string) => {
+    const p = await window.directStudio.pickFile({
+      title: '选择参考动作视频 (MP4 / MOV / MKV)',
+      filters: [{ name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'webm'] }]
+    })
+    if (!p) return
+    const imp = await runAction<{ assetId: string }>('import_asset', { path: p, kind: 'scene', name: `Motion_${p.split(/[\\/]/).pop()}` }, undefined, false)
+    if (imp?.assetId) {
+      await runAction('update_shot', { shotId, patch: { mode: 'motion2va', motionVideoAssetId: imp.assetId, motionVideoPath: p } }, '已导入并绑定参考动作视频')
+    } else {
+      await runAction('update_shot', { shotId, patch: { mode: 'motion2va', motionVideoPath: p } }, '已绑定本地参考动作视频')
     }
   }
 
@@ -478,10 +516,15 @@ export const App: React.FC = () => {
 
             <ShotInspector
               shot={selectedShot}
+              shots={shots}
               assets={assets}
+              hwStatus={hwStatus}
               busy={busy}
               onPatchShot={async (shotId, patch) => { await runAction('update_shot', { shotId, patch }, undefined, false) }}
+              onBindRefs={async (shotId, refs) => { await runAction('bind_shot_refs', { shotId, refs }, undefined, false) }}
               onClearRef={handleClearRef}
+              onPickAndBindImage={handlePickAndBindImage}
+              onPickMotionVideo={handlePickMotionVideo}
               onRenderDraft={(shotId) => void runAction('render_shot_draft', { shotId, async: true }, '已提交 Draft 草稿渲染队列', false)}
               onRefineShot={(shotId, tier: QualityTier) => void runAction('refine_shot', { shotId, tier, async: true }, `已提交 ${tier} 精修队列`, false)}
             />

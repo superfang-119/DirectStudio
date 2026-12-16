@@ -13,7 +13,7 @@ interface AssetSidebarProps {
   onImportAsset: (kind: AssetKind) => void
   onOpenGenModal: () => void
   onBakeRefMod: (asset: StudioAsset) => void
-  onBindShot: (asset: StudioAsset, role: 'first_frame' | 'last_frame' | 'ref') => void
+  onBindShot: (asset: StudioAsset, role: 'first_frame' | 'last_frame' | 'ref' | 'motion') => void
   onDeleteAsset: (assetId: string) => void
 }
 
@@ -125,11 +125,14 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                       {a.width > 0 ? `${a.width}×${a.height}` : a.kind === 'refmod' ? 'Concept .safetensors' : '本地资产'}
                     </div>
                     <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
-                      {hasSelectedShot && a.kind !== 'audio' && a.kind !== 'refmod' && (
+                      {hasSelectedShot && a.kind !== 'audio' && a.kind !== 'refmod' && !isVid && (
                         <>
                           <button className="btn btn-xs" onClick={() => onBindShot(a, 'first_frame')} disabled={busy}>首帧</button>
                           <button className="btn btn-xs" onClick={() => onBindShot(a, 'last_frame')} disabled={busy}>尾帧</button>
                         </>
+                      )}
+                      {hasSelectedShot && isVid && (
+                        <button className="btn btn-xs" onClick={() => onBindShot(a, 'motion')} disabled={busy} title="作为参考动作视频并切换至 Motion2VA">🕺 动作</button>
                       )}
                       {hasSelectedShot && (
                         <button className="btn btn-xs" onClick={() => onBindShot(a, 'ref')} disabled={busy}>+参考</button>

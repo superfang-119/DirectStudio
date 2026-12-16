@@ -1039,14 +1039,48 @@ async function runSuite(cdp, workspaceDir) {
     `rx2=${upscaleMounted?.rx2} rx4=${upscaleMounted?.rx4} s3b=${upscaleMounted?.s3b} s7b=${upscaleMounted?.s7b} sharpWarn=${upscaleMounted?.sharpWarn}`
   )
 
-  // 14. Zero Console Errors & Zero Uncaught Exceptions
+  // 14. Four Video Modes (T2VA, I2VA/FL2VA, Ref2VA, Motion2VA)
+  await clickSelector('[data-testid="video-mode-t2va"]')
+  const t2vaOk = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="t2va-controls"]'))`), 't2va controls')
+  await clickSelector('[data-testid="video-mode-i2va"]')
+  const i2vaOk = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="i2va-controls"]'))`), 'i2va controls')
+  await clickSelector('[data-testid="video-mode-ref2va"]')
+  const ref2vaOk = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="ref2va-controls"]') && document.querySelector('[data-testid="toggle-ref-cache-dna"]'))`), 'ref2va controls')
+  await clickSelector('[data-testid="video-mode-motion2va"]')
+  const motionMounted = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="motion2va-controls"]') && document.querySelector('[data-testid="select-motion-engine"]'))`), 'motion2va controls')
+  await evalJson(`(() => {
+    const sel = document.querySelector('[data-testid="select-motion-engine"]');
+    if (!sel) return;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, 'controlnet_canny');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  const cnControlsOk = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="input-motion-strength"]') && document.querySelector('[data-testid="input-motion-end-pct"]'))`), 'controlnet sliders')
+  await captureWindowPng('09_video_modes_motion2va_dark.png')
+  // Restore back to omniref_motion + fl2va so project state stays tidy
+  await evalJson(`(() => {
+    const sel = document.querySelector('[data-testid="select-motion-engine"]');
+    if (!sel) return;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, 'omniref_motion');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  await clickSelector('[data-testid="video-mode-i2va"]')
+
+  assertCheck(
+    'STUDIO_UI.14_four_video_modes_and_motion2va',
+    Boolean(t2vaOk && i2vaOk && ref2vaOk && motionMounted && cnControlsOk),
+    `t2va=${t2vaOk} i2va=${i2vaOk} ref2va=${ref2vaOk} motion2va=${motionMounted} cn=${cnControlsOk}`
+  )
+
+  // 15. Zero Console Errors & Zero Uncaught Exceptions
   const zeroErr = consoleErrors.length === 0 && uncaughtExceptions.length === 0
   if (!zeroErr) {
     for (const e of consoleErrors) console.error('  [CONSOLE.ERROR]', e)
     for (const x of uncaughtExceptions) console.error('  [UNCAUGHT]', x)
   }
   assertCheck(
-    'STUDIO_UI.14_zero_console_errors_and_uncaught_exceptions',
+    'STUDIO_UI.15_zero_console_errors_and_uncaught_exceptions',
     zeroErr,
     `exceptions=${uncaughtExceptions.length} consoleErrors=${consoleErrors.length}`
   )

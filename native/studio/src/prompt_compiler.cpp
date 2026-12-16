@@ -482,6 +482,31 @@ std::string build_tela_upscaler_spec_string(
     return build_upscaler_spec(ckpt, scale_tok, vae, extra);
 }
 
+std::string resolve_controlnet_union_path(const TelaConfig& cfg) {
+    std::vector<std::string> roots;
+    auto push_root = [&](const std::string& r) {
+        if (r.empty()) return;
+        for (const auto& ex : roots) {
+            if (ex == r) return;
+        }
+        roots.push_back(r);
+    };
+    push_root(read_env_utf8("TELA_MODELS"));
+    push_root(read_env_utf8("COMFYUI_MODELS"));
+    push_root(cfg.models_dir);
+    push_root(cfg.comfyui_models_dir);
+
+    return find_first_existing_model_file(
+        cfg.fun_controlnet_union,
+        roots,
+        {"model_patches", "controlnet", "controlnet/H3"},
+        {
+            "minimax_h3_fun_controlnet_union_pruned_int8_convrot.safetensors",
+            "minimax_h3_fun_controlnet_union_pruned_bf16.safetensors",
+            "minimax_h3_fun_controlnet_union_bf16.safetensors"
+        });
+}
+
 int align_h3_frames(int frames) {
     const int clamped = std::clamp(frames, 5, 362);
     const int k = std::max(0, static_cast<int>(std::lround(static_cast<double>(clamped - 5) / 17.0)));
@@ -783,25 +808,41 @@ std::vector<std::string> build_tela_render_args(
         return build_tela_upscale_args(in_path, engine, cfg, output_path, 15, "lab", budget);
     }
 
-    // Video generation modes (T2VA / I2VA / FL2VA / Ref2VA)
+    // Video generation modes (T2VA / I2VA / FL2VA / Ref2VA / Motion2VA)
     const int frames = align_h3_frames(shot.frames);
     const bool is_ref2va = (shot.mode == ShotMode::Ref2VA);
-    const std::string& ckpt = is_ref2va ? cfg.h3_ref2va_checkpoint : cfg.h3_fl2va_checkpoint;
+    const bool is_motion2va = (shot.mode == ShotMode::Motion2VA);
+    const bool is_omni = is_ref2va || is_motion2va;
+    const std::string& ckpt = is_omni ? cfg.h3_ref2va_checkpoint : cfg.h3_fl2va_checkpoint;
 
+    const bool is_square = (shot.width > 0 && shot.height > 0 && std::abs(shot.width - shot.height) <= 64);
     int gen_w = 960;
     int gen_h = 544;
     if (tier == QualityTier::Native1080p) {
-        gen_w = align_dim_32(shot.width > 1280 ? shot.width : 1920);
-        gen_h = align_dim_32(shot.height > 720 ? shot.height : 1088);
+        if (is_square) {
+            gen_w = 1344;
+            gen_h = 1344;
+        } else if (shot.height > shot.width && shot.width > 0) {
+            gen_w = align_dim_32(shot.width >= 960 ? shot.width : 1088);
+            gen_h = align_dim_32(shot.height >= 1280 ? shot.height : 1920);
+        } else {
+            gen_w = align_dim_32(shot.width > 1280 ? shot.width : 1920);
+            gen_h = align_dim_32(shot.height > 720 ? shot.height : 1088);
+        }
+    } else if (is_square) {
+        gen_w = 736;
+        gen_h = 736;
     } else if (shot.height > shot.width && shot.width > 0) {
         // Portrait aspect
         gen_w = 544;
         gen_h = 960;
     }
 
-    const int steps = (tier == QualityTier::Draft) ? 4 : 8;
+    const int steps = is_omni
+        ? (shot.steps > 0 ? std::clamp(shot.steps, 4, 30) : 8)
+        : ((tier == QualityTier::Draft) ? 4 : 8);
     args.insert(args.end(), {"--checkpoint", ckpt});
-    if (!is_ref2va) {
+    if (!is_omni) {
         const std::string lora = (steps == 4) ? cfg.h3_turbo4_lora : cfg.h3_turbo8_lora;
         args.insert(args.end(), {"--lora", lora + ":1.0"});
     }
@@ -829,31 +870,72 @@ std::vector<std::string> build_tela_render_args(
         }
     }
 
+    if (is_omni && shot.ref_cache_dna) {
+        args.insert(args.end(), {"--ref-cache", "dna"});
+    }
+
+    bool has_visual_ref = false;
+    bool has_custom_audio = false;
     for (const auto& b : shot.refs) {
         const auto* a = find_asset_by_id(assets, b.asset_id);
         if (!a) continue;
         if (a->kind == AssetKind::RefMod && a->refmod_path.has_value()) {
             args.insert(args.end(), {"--refmod", join_lora_strength(*a->refmod_path, b.strength)});
+            has_visual_ref = true;
         } else if (a->kind == AssetKind::Audio && !a->file_path.empty()) {
             args.insert(args.end(), {"--audio", a->file_path});
+            has_custom_audio = true;
         } else if (!a->file_path.empty()) {
-            args.insert(args.end(), {"--ref", a->file_path + ":" + b.size_mode});
+            const std::string sm = b.size_mode.empty() ? "match" : b.size_mode;
+            args.insert(args.end(), {"--ref", a->file_path + ":" + sm});
+            has_visual_ref = true;
         }
     }
 
-    if (shot.generate_audio) {
-        bool has_custom_audio = false;
-        for (const auto& b : shot.refs) {
-            if (const auto* a = find_asset_by_id(assets, b.asset_id); a && a->kind == AssetKind::Audio) {
-                has_custom_audio = true;
-                break;
+    // Fallback: if Motion2VA has no explicit ref binding yet, promote bound first_frame as <Picture 1>
+    if (is_motion2va && !has_visual_ref && shot.first_frame_asset_id.has_value()) {
+        if (const auto* a = find_asset_by_id(assets, *shot.first_frame_asset_id); a && !a->file_path.empty()) {
+            args.insert(args.end(), {"--ref", a->file_path + ":match"});
+        }
+    }
+
+    std::string motion_src = shot.motion_video_path;
+    if (is_motion2va && motion_src.empty() && shot.motion_video_asset_id.has_value()) {
+        if (const auto* ma = find_asset_by_id(assets, *shot.motion_video_asset_id)) {
+            motion_src = ma->file_path;
+        }
+    }
+    const bool is_controlnet_motion = is_motion2va && (lower_ascii(shot.motion_engine) == "controlnet_canny");
+    if (is_motion2va && !motion_src.empty()) {
+        if (is_controlnet_motion) {
+            const std::string cn = resolve_controlnet_union_path(cfg);
+            const std::string cn_path = !cn.empty() ? cn : cfg.fun_controlnet_union;
+            const double st = std::clamp(shot.motion_strength, 0.1, 2.0);
+            const double ep = std::clamp(shot.motion_end_pct, 0.1, 1.0);
+            args.insert(args.end(), {
+                "--controlnet", cn_path + ":" + format_decimal_2(st) + ":0.0:" + format_decimal_2(ep),
+                "--control", motion_src
+            });
+        } else {
+            args.insert(args.end(), {"--ref", motion_src + ":0.25mp"});
+        }
+    }
+
+    if (!has_custom_audio) {
+        if (is_motion2va) {
+            const std::string mam = lower_ascii(shot.motion_audio_mode);
+            if (!shot.generate_audio || mam == "none") {
+                args.insert(args.end(), {"--audio", "none"});
+            } else if (mam == "forced" && !is_controlnet_motion) {
+                args.insert(args.end(), {"--audio", "forced"});
+            } else {
+                args.insert(args.end(), {"--audio", "generate"});
             }
-        }
-        if (!has_custom_audio) {
+        } else if (shot.generate_audio) {
             args.insert(args.end(), {"--audio", "generate"});
+        } else {
+            args.insert(args.end(), {"--audio", "none"});
         }
-    } else {
-        args.insert(args.end(), {"--audio", "none"});
     }
 
     for (const auto& d : shot.dials) {

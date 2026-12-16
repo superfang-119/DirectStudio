@@ -1,34 +1,46 @@
 // Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   alignDim32,
   alignH3Frames,
+  buildMediaUrl,
   detectPromptWarnings,
+  isVideoPath,
   type QualityTier,
   type ShotMode,
   type StudioAsset,
-  type StudioShot
+  type StudioShot,
+  type TelaHardwareStatus
 } from '@shared/studioTypes'
 
 interface ShotInspectorProps {
   shot: StudioShot | null
+  shots?: StudioShot[]
   assets: StudioAsset[]
+  hwStatus?: TelaHardwareStatus | null
   busy: boolean
   onPatchShot: (shotId: string, patch: Record<string, unknown>) => Promise<void>
-  onClearRef: (shotId: string, role: 'first_frame' | 'last_frame' | 'ref_index', index?: number) => Promise<void>
+  onBindRefs: (shotId: string, refs: Array<{ assetId: string; role: string; sizeMode: string; strength: number }>) => Promise<void>
+  onClearRef: (shotId: string, role: 'first_frame' | 'last_frame' | 'motion' | 'ref_index', index?: number) => Promise<void>
+  onPickAndBindImage?: (shotId: string, role: 'first_frame' | 'last_frame' | 'ref') => Promise<void>
+  onPickMotionVideo?: (shotId: string) => Promise<void>
   onRenderDraft: (shotId: string) => void
   onRefineShot: (shotId: string, tier: QualityTier) => void
 }
 
-const MODES: Array<{ value: ShotMode; label: string }> = [
-  { value: 'fl2va', label: 'FL2VA (首尾帧)' },
-  { value: 'i2va', label: 'I2VA (首帧生视频)' },
-  { value: 'ref2va', label: 'Ref2VA (多卡全参考)' },
-  { value: 't2va', label: 'T2VA (纯文生视频)' },
-  { value: 'image', label: 'Ideogram 生图' },
-  { value: 'upscale_only', label: '仅超分' }
+const VIDEO_MODES: Array<{ id: 't2va' | 'i2va' | 'ref2va' | 'motion2va'; icon: string; label: string }> = [
+  { id: 't2va', icon: '📝', label: '文生视频' },
+  { id: 'i2va', icon: '🖼️', label: '图生视频' },
+  { id: 'ref2va', icon: '🧩', label: '参考图' },
+  { id: 'motion2va', icon: '🕺', label: '参考动作' }
+]
+
+const T2VA_TEMPLATES = [
+  { label: '☀ 日光街景', prompt: 'Golden morning sunlight gliding down a warm stone cafe street, gentle breeze swaying tree leaves, smooth dolly forward camera movement, crisp outdoor ambient birdsong.' },
+  { label: '🌊 海风特写', prompt: 'Sunlit coastal breeze gently lifting hair of a smiling young traveler looking toward the shimmering ocean horizon, natural 35mm film color, gentle ocean surf ambient sound.' },
+  { label: '🎬 室内交谈', prompt: 'Warm sunlit studio loft with soft window light, smooth lateral tracking shot past wooden desk and ceramic mug, clean room tone ambience.' }
 ]
 
 const REFINE_TIERS: Array<{ value: QualityTier; label: string }> = [
@@ -39,16 +51,22 @@ const REFINE_TIERS: Array<{ value: QualityTier; label: string }> = [
 
 export const ShotInspector: React.FC<ShotInspectorProps> = ({
   shot,
+  shots = [],
   assets,
+  hwStatus,
   busy,
   onPatchShot,
+  onBindRefs,
   onClearRef,
+  onPickAndBindImage,
+  onPickMotionVideo,
   onRenderDraft,
   onRefineShot
 }) => {
   const [title, setTitle] = useState('')
   const [prompt, setPrompt] = useState('')
   const [refineTier, setRefineTier] = useState<QualityTier>('balanced_latent_up')
+  const [addRefId, setAddRefId] = useState('')
 
   useEffect(() => {
     setTitle(shot?.title || '')
@@ -59,6 +77,29 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
       setRefineTier('balanced_latent_up')
     }
   }, [shot?.id, shot?.title, shot?.prompt, shot?.preferredTier])
+
+  const imageAssets = useMemo(
+    () => assets.filter((a) => a.kind !== 'audio' && a.kind !== 'refmod' && !isVideoPath(a.filePath)),
+    [assets]
+  )
+  const refCapableAssets = useMemo(
+    () => assets.filter((a) => a.kind !== 'audio' && !isVideoPath(a.filePath)),
+    [assets]
+  )
+  const videoAssets = useMemo(
+    () => assets.filter((a) => isVideoPath(a.filePath)),
+    [assets]
+  )
+  const takeVideos = useMemo(() => {
+    const out: Array<{ key: string; label: string; path: string }> = []
+    for (const s of shots) {
+      const t = s.takes.find((x) => x.id === s.activeTakeId) || s.takes[s.takes.length - 1]
+      if (t?.outputPath && isVideoPath(t.outputPath)) {
+        out.push({ key: `${s.id}:${t.id}`, label: `${s.code} · ${s.title} (${t.width}×${t.height})`, path: t.outputPath })
+      }
+    }
+    return out
+  }, [shots])
 
   if (!shot) {
     return (
@@ -89,6 +130,51 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
     }
   }
 
+  const insertPromptToken = (tok: string) => {
+    const sep = prompt.trim().length > 0 && !prompt.endsWith(' ') ? ' ' : ''
+    const next = `${prompt}${sep}${tok} `
+    setPrompt(next)
+    void onPatchShot(shot.id, { prompt: next })
+  }
+
+  const resolvedMotionPath = shot.motionVideoPath || assets.find((a) => a.id === shot.motionVideoAssetId)?.filePath || ''
+  const motionEngine = shot.motionEngine || 'omniref_motion'
+  const motionStrength = shot.motionStrength ?? 0.9
+  const motionEndPct = shot.motionEndPct ?? 0.65
+  const motionAudioMode = shot.motionAudioMode || 'forced'
+
+  const isModeTabActive = (tab: 't2va' | 'i2va' | 'ref2va' | 'motion2va') => {
+    if (tab === 'i2va') return shot.mode === 'i2va' || shot.mode === 'fl2va'
+    return shot.mode === tab
+  }
+
+  const selectModeTab = (tab: 't2va' | 'i2va' | 'ref2va' | 'motion2va') => {
+    if (tab === 'i2va') {
+      const next: ShotMode = shot.lastFrameAssetId ? 'fl2va' : 'i2va'
+      void onPatchShot(shot.id, { mode: next })
+    } else {
+      void onPatchShot(shot.id, { mode: tab })
+    }
+  }
+
+  const addRefBinding = async (assetId: string) => {
+    if (!assetId) return
+    const exists = shot.refs.some((r) => r.assetId === assetId)
+    if (exists) return
+    const asset = assets.find((a) => a.id === assetId)
+    const nextRefs = [
+      ...shot.refs,
+      {
+        assetId,
+        role: asset?.kind === 'refmod' ? 'refmod' : 'ref',
+        sizeMode: 'match',
+        strength: asset?.kind === 'refmod' ? 0.85 : 1.0
+      }
+    ]
+    await onBindRefs(shot.id, nextRefs)
+    setAddRefId('')
+  }
+
   return (
     <aside className="panel" data-testid="region-inspector">
       <div className="panel-header">
@@ -97,6 +183,31 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
       </div>
 
       <div className="panel-body">
+        {/* 1. 4-Mode Video Workflow Switcher */}
+        <div className="field">
+          <label className="field-label">
+            <span>视频生成模态</span>
+            <span style={{ color: 'var(--text-2)', fontSize: 10 }}>
+              {shot.mode === 'fl2va' ? '首尾帧双锚定' : shot.mode === 'motion2va' ? '动作迁移' : shot.mode.toUpperCase()}
+            </span>
+          </label>
+          <div className="video-mode-tabs" data-testid="video-mode-tabs">
+            {VIDEO_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                data-testid={`video-mode-${m.id}`}
+                className={`video-mode-tab ${isModeTabActive(m.id) ? 'active' : ''}`}
+                onClick={() => selectModeTab(m.id)}
+              >
+                <span>{m.icon}</span>
+                <span>{m.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 2. Title & Secondary Mode */}
         <div className="grid-2">
           <div className="field">
             <label className="field-label">镜头标题</label>
@@ -108,15 +219,328 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
             />
           </div>
           <div className="field">
-            <label className="field-label">生成模态</label>
+            <label className="field-label">精细模态</label>
             <select
               className="select"
+              data-testid="select-shot-mode"
               value={shot.mode}
               onChange={(e) => void onPatchShot(shot.id, { mode: e.target.value })}
             >
-              {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              <option value="t2va">T2VA (纯文生视频)</option>
+              <option value="i2va">I2VA (单首帧生视频)</option>
+              <option value="fl2va">FL2VA (首尾帧过渡)</option>
+              <option value="ref2va">Ref2VA (多卡全参考)</option>
+              <option value="motion2va">Motion2VA (参考动作)</option>
+              <option value="image">Image (静态底图)</option>
+              <option value="upscale_only">Upscale (仅超分)</option>
             </select>
           </div>
+        </div>
+
+        {/* 3. Mode-Specific Reference / Keyframe / Motion Panel */}
+        {shot.mode === 't2va' && (
+          <div className="edit-box" data-testid="t2va-controls">
+            <div className="field-label" style={{ marginBottom: 4 }}>
+              <span>文生视频模板（零参考图纯描述驱动）</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {T2VA_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => {
+                    setPrompt(tpl.prompt)
+                    void onPatchShot(shot.id, { prompt: tpl.prompt })
+                  }}
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(shot.mode === 'i2va' || shot.mode === 'fl2va') && (
+          <div className="edit-box" data-testid="i2va-controls">
+            <div className="field-label" style={{ marginBottom: 6 }}>
+              <span>首帧 / 尾帧锚定 ({shot.mode === 'fl2va' ? 'FL2VA 首尾双锚' : 'I2VA 单首帧驱动'})</span>
+              {onPickAndBindImage && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-accent"
+                  onClick={() => void onPickAndBindImage(shot.id, 'first_frame')}
+                >
+                  📂 本地首帧
+                </button>
+              )}
+            </div>
+            <div className="field" style={{ marginBottom: 6 }}>
+              <select
+                className="select"
+                data-testid="select-first-frame"
+                value={shot.firstFrameAssetId || ''}
+                onChange={(e) => void onPatchShot(shot.id, { firstFrameAssetId: e.target.value })}
+              >
+                <option value="">-- 选择首帧图片 --</option>
+                {imageAssets.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name} ({a.width}×{a.height})</option>
+                ))}
+              </select>
+            </div>
+            <div className="field-label" style={{ marginBottom: 4 }}>
+              <span>可选尾帧（绑定后自动切 FL2VA）</span>
+              {shot.lastFrameAssetId && (
+                <button className="btn btn-xs" onClick={() => {
+                  void onClearRef(shot.id, 'last_frame')
+                  void onPatchShot(shot.id, { mode: 'i2va' })
+                }}>清除尾帧</button>
+              )}
+            </div>
+            <select
+              className="select"
+              data-testid="select-last-frame"
+              value={shot.lastFrameAssetId || ''}
+              onChange={(e) => {
+                const v = e.target.value
+                void onPatchShot(shot.id, { lastFrameAssetId: v, mode: v ? 'fl2va' : 'i2va' })
+              }}
+            >
+              <option value="">-- 无尾帧 (I2VA 模式) --</option>
+              {imageAssets.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({a.width}×{a.height})</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {shot.mode === 'ref2va' && (
+          <div className="edit-box" data-testid="ref2va-controls">
+            <div className="field-label" style={{ marginBottom: 6 }}>
+              <span>多参考图与 RefMod (`&lt;Picture N&gt;`)</span>
+              {onPickAndBindImage && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-accent"
+                  onClick={() => void onPickAndBindImage(shot.id, 'ref')}
+                >
+                  📂 导入参考图
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+              <select
+                className="select"
+                data-testid="select-add-ref-asset"
+                value={addRefId}
+                onChange={(e) => void addRefBinding(e.target.value)}
+              >
+                <option value="">+ 添加角色/道具/场景/RefMod...</option>
+                {refCapableAssets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    [{a.kind === 'refmod' ? 'RefMod' : a.kind}] {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+              {shot.refs.length === 0 ? (
+                <div style={{ fontSize: 10, color: 'var(--text-2)' }}>暂未添加参考图，请从上方下拉或左侧三卡点击「+参考」</div>
+              ) : (
+                shot.refs.map((r, idx) => (
+                  <div key={`${r.assetId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontSize: 11, background: 'var(--bg-1)', padding: '3px 6px', borderRadius: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      title="点击将标签插入提示词"
+                      onClick={() => insertPromptToken(`<Picture ${idx + 1}>`)}
+                    >
+                      &lt;Picture {idx + 1}&gt;
+                    </button>
+                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {assetName(r.assetId)}
+                    </span>
+                    <button className="btn btn-xs" onClick={() => void onClearRef(shot.id, 'ref_index', idx)}>删</button>
+                  </div>
+                ))
+              )}
+            </div>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                data-testid="toggle-ref-cache-dna"
+                checked={Boolean(shot.refCacheDna)}
+                onChange={(e) => void onPatchShot(shot.id, { refCacheDna: e.target.checked })}
+              />
+              <span>启用 `--ref-cache dna` 参考编码缓存提速</span>
+            </label>
+          </div>
+        )}
+
+        {shot.mode === 'motion2va' && (
+          <div className="edit-box" data-testid="motion2va-controls">
+            <div className="field-label" style={{ marginBottom: 6 }}>
+              <span>🕺 参考动作视频 (`&lt;Video 1&gt;`)</span>
+              {onPickMotionVideo && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-accent"
+                  data-testid="btn-pick-motion-video"
+                  onClick={() => void onPickMotionVideo(shot.id)}
+                >
+                  📂 本地视频
+                </button>
+              )}
+            </div>
+
+            {resolvedMotionPath && (
+              <div className="edit-source-row" style={{ marginBottom: 6 }}>
+                <video
+                  className="edit-source-thumb"
+                  src={buildMediaUrl(resolvedMotionPath)}
+                  muted
+                  loop
+                  playsInline
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {resolvedMotionPath.split(/[\\/]/).pop()}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--text-2)', marginTop: 2 }}>
+                    {motionEngine === 'controlnet_canny' ? '自动提取 Canny 边缘控制' : '0.25MP 视频动作特征驱动'}
+                  </div>
+                </div>
+                <button className="btn btn-xs" onClick={() => void onClearRef(shot.id, 'motion')}>清除</button>
+              </div>
+            )}
+
+            <div className="field" style={{ marginBottom: 6 }}>
+              <select
+                className="select"
+                data-testid="select-motion-source"
+                value={shot.motionVideoAssetId || shot.motionVideoPath || ''}
+                onChange={(e) => {
+                  const v = e.target.value
+                  if (!v) return
+                  const va = videoAssets.find((x) => x.id === v)
+                  if (va) {
+                    void onPatchShot(shot.id, { motionVideoAssetId: va.id, motionVideoPath: va.filePath })
+                  } else {
+                    void onPatchShot(shot.id, { motionVideoAssetId: '', motionVideoPath: v })
+                  }
+                }}
+              >
+                <option value="">-- 选择资产库视频或已有镜头 Take --</option>
+                {videoAssets.map((v) => (
+                  <option key={v.id} value={v.id}>[资产] {v.name} ({v.width}×{v.height})</option>
+                ))}
+                {takeVideos.map((tv) => (
+                  <option key={tv.key} value={tv.path}>[Take] {tv.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field" style={{ marginBottom: 6 }}>
+              <label className="field-label">
+                <span>主体/角色参考图 (`&lt;Picture 1&gt;`)</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button type="button" className="btn btn-xs" onClick={() => insertPromptToken('<Picture 1>')}>+&lt;Picture 1&gt;</button>
+                  <button type="button" className="btn btn-xs" onClick={() => insertPromptToken('<Video 1>')}>+&lt;Video 1&gt;</button>
+                </div>
+              </label>
+              <select
+                className="select"
+                data-testid="select-motion-char-ref"
+                value={shot.refs[0]?.assetId || shot.firstFrameAssetId || ''}
+                onChange={(e) => {
+                  const id = e.target.value
+                  if (!id) {
+                    void onBindRefs(shot.id, [])
+                  } else {
+                    void onBindRefs(shot.id, [{ assetId: id, role: 'ref', sizeMode: 'match', strength: 1.0 }])
+                  }
+                }}
+              >
+                <option value="">-- 可选：选择主角或场景参考图 --</option>
+                {refCapableAssets.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name} ({a.width}×{a.height})</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field" style={{ marginBottom: 6 }}>
+              <label className="field-label">
+                <span>动作驱动引擎</span>
+                <span style={{ fontSize: 10, color: motionEngine === 'controlnet_canny' ? (hwStatus?.videoCapabilities?.motion2vaControlnet ? 'var(--green)' : 'var(--amber)') : 'var(--green)' }}>
+                  {motionEngine === 'controlnet_canny'
+                    ? (hwStatus?.videoCapabilities?.motion2vaControlnet ? '● ControlNet 就绪' : '● 未检出 Union 权重')
+                    : '● OmniRef 就绪'}
+                </span>
+              </label>
+              <select
+                className="select"
+                data-testid="select-motion-engine"
+                value={motionEngine}
+                onChange={(e) => void onPatchShot(shot.id, { motionEngine: e.target.value })}
+              >
+                <option value="omniref_motion">OmniRef 视频动作驱动 (0.25mp · 推荐)</option>
+                <option value="controlnet_canny">Fun ControlNet Union (自动提取 Canny 轮廓)</option>
+              </select>
+            </div>
+
+            {motionEngine === 'omniref_motion' ? (
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="field-label">参考动作音轨路由</label>
+                <select
+                  className="select"
+                  data-testid="select-motion-audio"
+                  value={motionAudioMode}
+                  onChange={(e) => void onPatchShot(shot.id, { motionAudioMode: e.target.value })}
+                >
+                  <option value="forced">跟随参考动作视频节奏/原声 (forced)</option>
+                  <option value="generate">由提示词全新生成现场声 (generate)</option>
+                  <option value="none">静音输出 (none)</option>
+                </select>
+              </div>
+            ) : (
+              <div className="grid-2">
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="field-label">控制强度 ({motionStrength.toFixed(2)})</label>
+                  <input
+                    type="range"
+                    data-testid="input-motion-strength"
+                    min={0.3}
+                    max={1.3}
+                    step={0.05}
+                    value={motionStrength}
+                    onChange={(e) => void onPatchShot(shot.id, { motionStrength: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="field-label">截止步占比 ({motionEndPct.toFixed(2)})</label>
+                  <input
+                    type="range"
+                    data-testid="input-motion-end-pct"
+                    min={0.3}
+                    max={1.0}
+                    step={0.05}
+                    value={motionEndPct}
+                    onChange={(e) => void onPatchShot(shot.id, { motionEndPct: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. Quick Aspect & Frame Presets + Numeric Inputs */}
+        <div style={{ display: 'flex', gap: 4, marginBottom: 6, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-xs" onClick={() => void onPatchShot(shot.id, { width: 960, height: 544 })}>16:9 横屏</button>
+          <button type="button" className="btn btn-xs" onClick={() => void onPatchShot(shot.id, { width: 544, height: 960 })}>9:16 竖屏</button>
+          <button type="button" className="btn btn-xs" onClick={() => void onPatchShot(shot.id, { width: 736, height: 736 })}>1:1 方形</button>
+          <button type="button" className="btn btn-xs" onClick={() => void onPatchShot(shot.id, { frames: 56 })}>56f</button>
+          <button type="button" className="btn btn-xs" onClick={() => void onPatchShot(shot.id, { frames: 73 })}>73f</button>
+          <button type="button" className="btn btn-xs" onClick={() => void onPatchShot(shot.id, { frames: 124 })}>124f</button>
         </div>
 
         <div className="grid-3">
@@ -206,30 +630,6 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
           ) : (
             <div className="lint-ok" data-testid="prompt-lint-ok">✓ 通过 H3 正向词静态门禁</div>
           )}
-        </div>
-
-        <div className="field">
-          <label className="field-label">已绑定三卡 / 首尾帧</label>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', background: 'var(--bg-2)', padding: '4px 8px', borderRadius: 5 }}>
-              <span>首帧: {assetName(shot.firstFrameAssetId)}</span>
-              {shot.firstFrameAssetId && (
-                <button className="btn btn-xs" onClick={() => void onClearRef(shot.id, 'first_frame')}>清除</button>
-              )}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', background: 'var(--bg-2)', padding: '4px 8px', borderRadius: 5 }}>
-              <span>尾帧: {assetName(shot.lastFrameAssetId)}</span>
-              {shot.lastFrameAssetId && (
-                <button className="btn btn-xs" onClick={() => void onClearRef(shot.id, 'last_frame')}>清除</button>
-              )}
-            </div>
-            {shot.refs.map((r, i) => (
-              <div key={`${r.assetId}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', background: 'var(--bg-2)', padding: '4px 8px', borderRadius: 5 }}>
-                <span>参考 {i + 1}: {assetName(r.assetId)} ({r.sizeMode})</span>
-                <button className="btn btn-xs" onClick={() => void onClearRef(shot.id, 'ref_index', i)}>移除</button>
-              </div>
-            ))}
-          </div>
         </div>
 
         <div className="field">

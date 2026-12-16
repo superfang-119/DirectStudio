@@ -364,6 +364,45 @@ int run_selftest_cmd() {
                  sv_spec.find(":tile=512") != std::string::npos &&
                  contains_arg(sv_args, "--vram-budget") &&
                  contains_arg(sv_args, "3gb"));
+
+        // 4 Video Modes: T2VA, I2VA/FL2VA, Ref2VA (--ref-cache dna), Motion2VA (OmniRef + ControlNet)
+        StudioAsset motion_vid{.id = "mv1", .kind = AssetKind::Scene, .name = "DanceMotion", .file_path = "dance_ref.mp4"};
+        StudioAsset char_ref{.id = "cr1", .kind = AssetKind::Character, .name = "HeroChar", .file_path = "hero.png"};
+        StudioShot t2v_shot{.code = "S1", .mode = ShotMode::T2VA, .prompt = "Golden hour mountain wind", .width = 736, .height = 736, .frames = 56};
+        const auto t2v_args = build_tela_render_args(t2v_shot, QualityTier::Draft, cfg, "t2v.mp4", {});
+
+        StudioShot ref_shot{.code = "S2", .mode = ShotMode::Ref2VA, .prompt = "<Picture 1> smiling in garden", .frames = 56};
+        ref_shot.ref_cache_dna = true;
+        ref_shot.refs = {ShotRefBinding{.asset_id = "cr1", .role = "ref", .size_mode = "match"}};
+        const auto ref_args = build_tela_render_args(ref_shot, QualityTier::Draft, cfg, "ref2v.mp4", {char_ref});
+
+        StudioShot mot_omni{.code = "S3", .mode = ShotMode::Motion2VA, .prompt = "<Picture 1> performing motion from <Video 1>", .frames = 56};
+        mot_omni.motion_video_asset_id = "mv1";
+        mot_omni.motion_engine = "omniref_motion";
+        mot_omni.motion_audio_mode = "forced";
+        mot_omni.refs = {ShotRefBinding{.asset_id = "cr1", .role = "ref", .size_mode = "match"}};
+        const auto mot_omni_args = build_tela_render_args(mot_omni, QualityTier::Draft, cfg, "m_omni.mp4", {char_ref, motion_vid});
+
+        StudioShot mot_cn = mot_omni;
+        mot_cn.motion_engine = "controlnet_canny";
+        mot_cn.motion_video_path = "canny_edges.mp4";
+        mot_cn.motion_strength = 0.90;
+        mot_cn.motion_end_pct = 0.65;
+        const auto mot_cn_args = build_tela_render_args(mot_cn, QualityTier::Draft, cfg, "m_cn.mp4", {char_ref});
+        const std::string cn_path = resolve_controlnet_union_path(cfg);
+
+        tr.check("compiler.four_video_modes_and_motion2va",
+                 contains_arg(t2v_args, "736x736") &&
+                 !contains_arg(t2v_args, "--first-frame") &&
+                 contains_arg(ref_args, cfg.h3_ref2va_checkpoint) &&
+                 contains_arg(ref_args, "--ref-cache") &&
+                 contains_arg(ref_args, "dna") &&
+                 contains_arg(ref_args, "8") &&
+                 contains_arg(mot_omni_args, "dance_ref.mp4:0.25mp") &&
+                 contains_arg(mot_omni_args, "forced") &&
+                 !cn_path.empty() &&
+                 contains_arg(mot_cn_args, "--controlnet") &&
+                 contains_arg(mot_cn_args, "canny_edges.mp4"));
     }
 
     // 5. Execution Planner: 96GB split vs 8GB low-VRAM streaming

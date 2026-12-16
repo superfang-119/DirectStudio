@@ -198,7 +198,7 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
         {
             {"title", prop_str("Shot title")},
             {"code", prop_str("Optional shot code like S01")},
-            {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "upscale_only"}}, {"description", "Generation mode"}}},
+            {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "motion2va", "upscale_only"}}, {"description", "Generation mode (t2va | i2va | fl2va | ref2va | motion2va | image | upscale_only)"}}},
             {"preferredTier", {{"type", "string"}, {"enum", {"draft", "balanced_latent_up", "native_1080p", "refine_7b"}}, {"description", "Target quality tier"}}},
             {"prompt", prop_str("Visual/audio prompt")},
             {"width", prop_int("Target width")},
@@ -211,6 +211,13 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"generateAudio", prop_bool("Enable native H3 audio generation")},
             {"firstFrameAssetId", prop_str("Optional first frame asset ID")},
             {"lastFrameAssetId", prop_str("Optional last frame asset ID")},
+            {"motionVideoAssetId", prop_str("Optional reference motion video asset ID for mode=motion2va")},
+            {"motionVideoPath", prop_str("Optional local reference motion video file path for mode=motion2va")},
+            {"motionEngine", {{"type", "string"}, {"enum", {"omniref_motion", "controlnet_canny"}}, {"description", "Motion driving engine for motion2va"}}},
+            {"motionStrength", prop_num("ControlNet strength (0.2..1.5, default 0.90) for controlnet_canny")},
+            {"motionEndPct", prop_num("ControlNet guidance end ratio (0.2..1.0, default 0.65)")},
+            {"motionAudioMode", {{"type", "string"}, {"enum", {"forced", "generate", "none"}}, {"description", "Audio mode for motion2va"}}},
+            {"refCacheDna", prop_bool("Enable Tela --ref-cache dna for Ref2VA / Motion2VA")},
             {"insertIndex", prop_int("Optional 0-based insertion index")}
         },
         {"title"}));
@@ -238,11 +245,13 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "bind_shot_refs",
-        "Bind first/last frame assets and multi-reference <Picture>/<RefMod>/<Audio> slots to a shot.",
+        "Bind first/last frame assets, motion reference video (Motion2VA), and multi-reference <Picture>/<RefMod>/<Audio> slots to a shot.",
         {
             {"shotId", prop_str("Shot ID")},
             {"firstFrameAssetId", prop_str("Optional first frame asset ID (empty string clears)")},
             {"lastFrameAssetId", prop_str("Optional last frame asset ID (empty string clears)")},
+            {"motionVideoAssetId", prop_str("Optional motion reference video asset ID (empty string clears)")},
+            {"motionVideoPath", prop_str("Optional local motion reference video file path (empty string clears)")},
             {"refs", prop_arr("Reference bindings array", prop_obj("Binding {assetId, role, sizeMode, strength}"))}
         },
         {"shotId"}));
@@ -348,7 +357,7 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
         "Validate an H3/Ideogram prompt against CFG=1.0 negative-phrase pitfalls and alignment rules.",
         {
             {"prompt", prop_str("Prompt text")},
-            {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "upscale_only"}}, {"description", "Target generation mode"}}},
+            {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "motion2va", "upscale_only"}}, {"description", "Target generation mode"}}},
             {"frames", prop_int("Optional requested frame count to preview 17k+5 alignment")},
             {"width", prop_int("Optional width to preview 32px alignment")},
             {"height", prop_int("Optional height to preview 32px alignment")},

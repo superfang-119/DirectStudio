@@ -14,7 +14,7 @@ namespace directstudio {
 
 enum class AssetKind { Character, Prop, Scene, RefMod, Audio };
 
-enum class ShotMode { Image, T2VA, I2VA, FL2VA, Ref2VA, UpscaleOnly };
+enum class ShotMode { Image, T2VA, I2VA, FL2VA, Ref2VA, Motion2VA, UpscaleOnly };
 
 enum class QualityTier { Draft, BalancedLatentUp, Native1080p, Refine7B };
 
@@ -97,6 +97,13 @@ struct StudioShot {
     bool generate_audio = true;
     std::optional<std::string> first_frame_asset_id;
     std::optional<std::string> last_frame_asset_id;
+    std::optional<std::string> motion_video_asset_id;
+    std::string motion_video_path;
+    std::string motion_engine = "omniref_motion"; // omniref_motion | controlnet_canny
+    double motion_strength = 0.90;                // 0.2..1.5
+    double motion_end_pct = 0.65;                 // 0.2..1.0
+    std::string motion_audio_mode = "forced";     // forced | generate | none
+    bool ref_cache_dna = false;                   // --ref-cache dna for Ref2VA / Motion2VA
     std::vector<ShotRefBinding> refs;
     std::vector<std::string> dials;
     std::vector<ShotTake> takes;
@@ -152,6 +159,7 @@ struct TelaConfig {
     std::string seedvr2_7b_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Seedvr2\seedvr2_7b_int8_convrot.safetensors)";
     std::string seedvr2_7b_sharp_checkpoint = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\diffusion_models\Seedvr2\seedvr2_7b_sharp_int8_convrot.safetensors)";
     std::string seedvr2_vae = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\vae\Seedvr2\seedvr2_ema_vae_fp16.safetensors)";
+    std::string fun_controlnet_union = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models\model_patches\minimax_h3_fun_controlnet_union_pruned_int8_convrot.safetensors)";
     std::string vram_budget = "auto";
     bool preload_codecs = true;
     int default_serve_port = 18781;

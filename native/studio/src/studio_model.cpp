@@ -135,6 +135,7 @@ bool StudioModel::delete_asset(const std::string& asset_id) {
     for (auto& s : project_.shots) {
         if (s.first_frame_asset_id == asset_id) s.first_frame_asset_id.reset();
         if (s.last_frame_asset_id == asset_id)  s.last_frame_asset_id.reset();
+        if (s.motion_video_asset_id == asset_id) s.motion_video_asset_id.reset();
         s.refs.erase(std::remove_if(s.refs.begin(), s.refs.end(), [&](const ShotRefBinding& r) {
             return r.asset_id == asset_id;
         }), s.refs.end());
@@ -187,6 +188,39 @@ bool StudioModel::update_shot(const std::string& shot_id, const nlohmann::json& 
     if (patch.contains("sampler") && patch.at("sampler").is_string())       s->sampler = patch.at("sampler").get<std::string>();
     if (patch.contains("cfgScale") && patch.at("cfgScale").is_number())     s->cfg_scale = patch.at("cfgScale").get<double>();
     if (patch.contains("upscaleAfter") && patch.at("upscaleAfter").is_string()) s->upscale_after = patch.at("upscaleAfter").get<std::string>();
+    if (patch.contains("firstFrameAssetId") && patch.at("firstFrameAssetId").is_string()) {
+        const std::string v = patch.at("firstFrameAssetId").get<std::string>();
+        if (v.empty()) s->first_frame_asset_id.reset();
+        else s->first_frame_asset_id = v;
+    }
+    if (patch.contains("lastFrameAssetId") && patch.at("lastFrameAssetId").is_string()) {
+        const std::string v = patch.at("lastFrameAssetId").get<std::string>();
+        if (v.empty()) s->last_frame_asset_id.reset();
+        else s->last_frame_asset_id = v;
+    }
+    if (patch.contains("motionVideoAssetId") && patch.at("motionVideoAssetId").is_string()) {
+        const std::string v = patch.at("motionVideoAssetId").get<std::string>();
+        if (v.empty()) s->motion_video_asset_id.reset();
+        else s->motion_video_asset_id = v;
+    }
+    if (patch.contains("motionVideoPath") && patch.at("motionVideoPath").is_string()) {
+        s->motion_video_path = patch.at("motionVideoPath").get<std::string>();
+    }
+    if (patch.contains("motionEngine") && patch.at("motionEngine").is_string()) {
+        s->motion_engine = patch.at("motionEngine").get<std::string>();
+    }
+    if (patch.contains("motionStrength") && patch.at("motionStrength").is_number()) {
+        s->motion_strength = std::clamp(patch.at("motionStrength").get<double>(), 0.1, 2.0);
+    }
+    if (patch.contains("motionEndPct") && patch.at("motionEndPct").is_number()) {
+        s->motion_end_pct = std::clamp(patch.at("motionEndPct").get<double>(), 0.1, 1.0);
+    }
+    if (patch.contains("motionAudioMode") && patch.at("motionAudioMode").is_string()) {
+        s->motion_audio_mode = patch.at("motionAudioMode").get<std::string>();
+    }
+    if (patch.contains("refCacheDna") && patch.at("refCacheDna").is_boolean()) {
+        s->ref_cache_dna = patch.at("refCacheDna").get<bool>();
+    }
     project_.sanitize();
     return true;
 }
