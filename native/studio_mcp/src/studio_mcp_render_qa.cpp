@@ -161,17 +161,7 @@ bool prepare_shot_for_render(
                 err = "Fun ControlNet Union weights not found (diffusion/model_patches/minimax_h3_fun_controlnet_union_pruned_*.safetensors)";
                 return false;
             }
-            const bool is_square = (shot.width > 0 && shot.height > 0 && std::abs(shot.width - shot.height) <= 64);
-            int w = 960, h = 544;
-            if (tier == QualityTier::Native1080p) {
-                if (is_square) { w = 1344; h = 1344; }
-                else if (shot.height > shot.width && shot.width > 0) { w = 1088; h = 1920; }
-                else { w = 1920; h = 1088; }
-            } else if (is_square) {
-                w = 736; h = 736;
-            } else if (shot.height > shot.width && shot.width > 0) {
-                w = 544; h = 960;
-            }
+            const auto [w, h] = compute_video_render_dims(shot, tier);
             std::string canny_path;
             if (!ensure_canny_control_video(motion_src, w, h, cache_dir, canny_path, err)) {
                 return false;
@@ -832,7 +822,13 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
         }
         nlohmann::json out = {{"ok", lr.ok}, {"issues", issues}};
         if (args.contains("frames") && args.at("frames").is_number_integer()) {
-            out["alignedFrames"] = align_h3_frames(args.at("frames").get<int>());
+            const int af = align_h3_frames(args.at("frames").get<int>());
+            out["alignedFrames"] = af;
+            out["alignedDurationSec"] = std::round((static_cast<double>(af) / 24.0) * 100.0) / 100.0;
+        } else if (args.contains("durationSec") && args.at("durationSec").is_number()) {
+            const int af = frames_from_duration_sec(args.at("durationSec").get<double>(), 24.0);
+            out["alignedFrames"] = af;
+            out["alignedDurationSec"] = std::round((static_cast<double>(af) / 24.0) * 100.0) / 100.0;
         }
         if (args.contains("width") && args.at("width").is_number_integer()) {
             out["alignedWidth"] = align_dim_32(args.at("width").get<int>());

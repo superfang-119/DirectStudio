@@ -6,13 +6,17 @@ import { describe, it } from 'node:test'
 import {
   IMAGE_ASPECT_RATIOS,
   IMAGE_RESOLUTION_TIERS,
+  VIDEO_ASPECT_RATIOS,
+  VIDEO_RESOLUTION_TIERS,
   alignDim32,
   alignH3Frames,
   buildAgentMcpConfigs,
   buildMediaUrl,
   detectPromptWarnings,
+  framesFromDurationSec,
   isVideoPath,
-  resolveImageDimensions
+  resolveImageDimensions,
+  resolveVideoDimensions
 } from '../../../shared/studioTypes.ts'
 
 describe('DirectStudio Renderer Helpers', () => {
@@ -61,6 +65,27 @@ describe('DirectStudio Renderer Helpers', () => {
     for (const tier of IMAGE_RESOLUTION_TIERS) {
       for (const ratio of IMAGE_ASPECT_RATIOS) {
         const d = resolveImageDimensions(tier.id, ratio.id)
+        assert.equal(d.width % 32, 0)
+        assert.equal(d.height % 32, 0)
+      }
+    }
+  })
+
+  it('resolves 32px-aligned video dimensions and duration-to-frame mappings', () => {
+    assert.equal(framesFromDurationSec(2, 24), 56)
+    assert.equal(framesFromDurationSec(3, 24), 73)
+    assert.equal(framesFromDurationSec(5, 24), 124)
+    assert.equal(framesFromDurationSec(8, 24), 192)
+    assert.equal(framesFromDurationSec(10, 24), 243)
+    assert.equal(framesFromDurationSec(15, 24), 362)
+
+    assert.deepEqual(resolveVideoDimensions('480p', '9:16'), { width: 480, height: 832 })
+    assert.deepEqual(resolveVideoDimensions('544p', '21:9'), { width: 1120, height: 480 })
+    assert.deepEqual(resolveVideoDimensions('768p', '4:3'), { width: 1152, height: 864 })
+    assert.deepEqual(resolveVideoDimensions('1080p', '16:9'), { width: 1920, height: 1088 })
+    for (const tier of VIDEO_RESOLUTION_TIERS) {
+      for (const ratio of VIDEO_ASPECT_RATIOS) {
+        const d = resolveVideoDimensions(tier.id, ratio.id)
         assert.equal(d.width % 32, 0)
         assert.equal(d.height % 32, 0)
       }

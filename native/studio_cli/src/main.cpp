@@ -403,6 +403,39 @@ int run_selftest_cmd() {
                  !cn_path.empty() &&
                  contains_arg(mot_cn_args, "--controlnet") &&
                  contains_arg(mot_cn_args, "canny_edges.mp4"));
+
+        const int f2 = frames_from_duration_sec(2.0, 24.0);
+        const int f3 = frames_from_duration_sec(3.0, 24.0);
+        const int f5 = frames_from_duration_sec(5.0, 24.0);
+        const int f8 = frames_from_duration_sec(8.0, 24.0);
+        const int f10 = frames_from_duration_sec(10.0, 24.0);
+        const int f15 = frames_from_duration_sec(15.0, 24.0);
+        const auto d_43_768 = resolve_video_preset_dims("768p", "4:3");
+        const auto d_219_544 = resolve_video_preset_dims("544p", "21:9");
+        const auto d_916_1080 = resolve_video_preset_dims("1080p", "9:16");
+        bool all_32_aligned = true;
+        for (const auto* rtier : {"480p", "544p", "768p", "1080p"}) {
+            for (const auto* rratio : {"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}) {
+                const auto dd = resolve_video_preset_dims(rtier, rratio);
+                if (dd.first % 32 != 0 || dd.second % 32 != 0) all_32_aligned = false;
+            }
+        }
+        StudioShot s768{.code = "V1", .mode = ShotMode::T2VA, .prompt = "Golden hour courtyard", .width = d_43_768.first, .height = d_43_768.second, .frames = f5};
+        s768.video_resolution = "768p";
+        s768.video_aspect_ratio = "4:3";
+        const auto args_768_draft = build_tela_render_args(s768, QualityTier::Draft, cfg, "v768.mp4", {});
+        const auto dims_1080_latent = compute_video_render_dims(
+            StudioShot{.width = 1920, .height = 1088, .video_resolution = "1080p", .video_aspect_ratio = "16:9"},
+            QualityTier::BalancedLatentUp);
+        tr.check("compiler.video_duration_resolution_and_aspect_ratio",
+                 f2 == 56 && f3 == 73 && f5 == 124 && f8 == 192 && f10 == 243 && f15 == 362 &&
+                 d_43_768.first == 1152 && d_43_768.second == 864 &&
+                 d_219_544.first == 1120 && d_219_544.second == 480 &&
+                 d_916_1080.first == 1088 && d_916_1080.second == 1920 &&
+                 all_32_aligned &&
+                 contains_arg(args_768_draft, "1152x864") &&
+                 contains_arg(args_768_draft, "124") &&
+                 dims_1080_latent.first == 960 && dims_1080_latent.second == 544);
     }
 
     // 5. Execution Planner: 96GB split vs 8GB low-VRAM streaming

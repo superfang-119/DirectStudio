@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "directcut/room_io.hpp"
+#include "directstudio/prompt_compiler.hpp"
 
 namespace directstudio {
 
@@ -173,8 +174,24 @@ bool StudioModel::update_shot(const std::string& shot_id, const nlohmann::json& 
     }
     if (patch.contains("width") && patch.at("width").is_number_integer())   s->width = patch.at("width").get<int>();
     if (patch.contains("height") && patch.at("height").is_number_integer()) s->height = patch.at("height").get<int>();
+    if (patch.contains("videoResolution") && patch.at("videoResolution").is_string()) {
+        s->video_resolution = patch.at("videoResolution").get<std::string>();
+    }
+    if (patch.contains("videoAspectRatio") && patch.at("videoAspectRatio").is_string()) {
+        s->video_aspect_ratio = patch.at("videoAspectRatio").get<std::string>();
+    }
+    if ((patch.contains("videoResolution") || patch.contains("videoAspectRatio")) &&
+        !patch.contains("width") && !patch.contains("height") &&
+        s->video_resolution != "custom" && s->mode != ShotMode::Image) {
+        const auto dims = resolve_video_preset_dims(s->video_resolution, s->video_aspect_ratio);
+        s->width = dims.first;
+        s->height = dims.second;
+    }
     if (patch.contains("frames") && patch.at("frames").is_number_integer()) s->frames = patch.at("frames").get<int>();
     if (patch.contains("fps") && patch.at("fps").is_number())               s->fps = patch.at("fps").get<double>();
+    if (patch.contains("durationSec") && patch.at("durationSec").is_number() && !patch.contains("frames")) {
+        s->frames = frames_from_duration_sec(patch.at("durationSec").get<double>(), s->fps);
+    }
     if (patch.contains("steps") && patch.at("steps").is_number_integer())   s->steps = patch.at("steps").get<int>();
     if (patch.contains("seed") && patch.at("seed").is_number_integer())     s->seed = patch.at("seed").get<int64_t>();
     if (patch.contains("spark") && patch.at("spark").is_boolean())          s->spark = patch.at("spark").get<bool>();

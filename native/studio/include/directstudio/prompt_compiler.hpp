@@ -98,8 +98,18 @@ std::string resolve_controlnet_union_path(const TelaConfig& cfg);
 /// Aligns H3 video frame count to the valid `17k + 5` grid inside [5, 362].
 int align_h3_frames(int frames);
 
+/// Converts duration in seconds (at `fps`, default 24) to the aligned H3 `17k + 5` frame count.
+int frames_from_duration_sec(double duration_sec, double fps = 24.0);
+
 /// Aligns pixel dimension to a positive multiple of 32 (required by --latent-upscaler and H3).
 int align_dim_32(int dim);
+
+/// Resolves 32px-aligned (width, height) from video resolution tier ('480p'|'544p'|'768p'|'1080p')
+/// and aspect ratio ('16:9'|'9:16'|'1:1'|'4:3'|'3:4'|'21:9'). Defaults to 960x544.
+std::pair<int, int> resolve_video_preset_dims(const std::string& resolution, const std::string& aspect_ratio);
+
+/// Resolves effective tela render dimensions for a video shot & quality tier.
+std::pair<int, int> compute_video_render_dims(const StudioShot& shot, QualityTier tier);
 
 /// Resolves 32px-aligned (width, height) from preset resolution tier ('720p'|'1k'|'1.5k'|'2k')
 /// and aspect ratio ('1:1'|'16:9'|'9:16'|'3:4'|'4:3'|'2:3'|'3:2'|'21:9'). Defaults to 1024x1024.

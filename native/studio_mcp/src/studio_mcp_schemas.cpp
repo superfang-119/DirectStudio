@@ -203,6 +203,9 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"prompt", prop_str("Visual/audio prompt")},
             {"width", prop_int("Target width")},
             {"height", prop_int("Target height")},
+            {"resolution", {{"type", "string"}, {"enum", {"480p", "544p", "768p", "1080p", "custom"}}, {"description", "Video resolution tier preset combined with aspectRatio when width/height omitted"}}},
+            {"aspectRatio", {{"type", "string"}, {"enum", {"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}}, {"description", "Video aspect ratio preset combined with resolution"}}},
+            {"durationSec", prop_num("Video duration in seconds (0.5..15.0); auto-aligned to H3 17k+5 frames when frames omitted")},
             {"frames", prop_int("Target frames (auto-aligned to 17k+5 for H3)")},
             {"fps", prop_num("FPS, default 24")},
             {"steps", prop_int("Steps")},
@@ -358,6 +361,7 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
         {
             {"prompt", prop_str("Prompt text")},
             {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "motion2va", "upscale_only"}}, {"description", "Target generation mode"}}},
+            {"durationSec", prop_num("Optional requested duration in seconds to preview aligned 17k+5 frames & seconds")},
             {"frames", prop_int("Optional requested frame count to preview 17k+5 alignment")},
             {"width", prop_int("Optional width to preview 32px alignment")},
             {"height", prop_int("Optional height to preview 32px alignment")},

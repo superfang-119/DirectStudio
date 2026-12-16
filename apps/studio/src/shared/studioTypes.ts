@@ -43,6 +43,8 @@ export type ImageModelId =
   | 'custom'
 export type ImageResolutionTier = '720p' | '1k' | '1.5k' | '2k' | 'custom'
 export type ImageAspectRatio = '1:1' | '16:9' | '9:16' | '3:4' | '4:3' | '2:3' | '3:2' | '21:9'
+export type VideoResolutionTier = '480p' | '544p' | '768p' | '1080p' | 'custom'
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9'
 
 export interface ImageModelDescriptor {
   id: ImageModelId
@@ -123,6 +125,9 @@ export interface StudioShot {
   audioPrompt: string
   width: number
   height: number
+  videoResolution?: VideoResolutionTier
+  videoAspectRatio?: VideoAspectRatio
+  durationSec?: number
   frames: number
   fps: number
   steps: number
@@ -279,10 +284,61 @@ export function alignH3Frames(frames: number): number {
   return Math.max(5, Math.min(362, 17 * k + 5))
 }
 
+/** Converts duration in seconds (at `fps`, default 24) to the aligned H3 `17k + 5` frame count. */
+export function framesFromDurationSec(durationSec: number, fps = 24): number {
+  const effFps = fps > 0 ? fps : 24
+  const clampedSec = Math.max(0.2, Math.min(20, durationSec))
+  return alignH3Frames(Math.round(clampedSec * effFps))
+}
+
 /** Aligns width/height to a positive multiple of 32. */
 export function alignDim32(dim: number): number {
   const clamped = Math.max(64, Math.round(dim))
   return Math.max(64, Math.floor((clamped + 16) / 32) * 32)
+}
+
+export const VIDEO_RESOLUTION_TIERS: Array<{ id: Exclude<VideoResolutionTier, 'custom'>; label: string; hint: string }> = [
+  { id: '480p', label: '480p', hint: '极速抽卡' },
+  { id: '544p', label: '544p', hint: '标准流畅' },
+  { id: '768p', label: '768p', hint: '0.98MP黄金' },
+  { id: '1080p', label: '1080p', hint: '全高清直出' }
+]
+
+export const VIDEO_ASPECT_RATIOS: Array<{ id: VideoAspectRatio; label: string; rw: number; rh: number }> = [
+  { id: '16:9', label: '16:9', rw: 16, rh: 9 },
+  { id: '9:16', label: '9:16', rw: 9, rh: 16 },
+  { id: '1:1', label: '1:1', rw: 1, rh: 1 },
+  { id: '4:3', label: '4:3', rw: 4, rh: 3 },
+  { id: '3:4', label: '3:4', rw: 3, rh: 4 },
+  { id: '21:9', label: '21:9', rw: 21, rh: 9 }
+]
+
+export const VIDEO_DURATION_PRESETS: Array<{ sec: number; label: string }> = [
+  { sec: 2, label: '2s' },
+  { sec: 3, label: '3s' },
+  { sec: 5, label: '5s' },
+  { sec: 8, label: '8s' },
+  { sec: 10, label: '10s' },
+  { sec: 15, label: '15s' }
+]
+
+const VIDEO_PRESET_MATRIX: Record<VideoAspectRatio, Record<Exclude<VideoResolutionTier, 'custom'>, [number, number]>> = {
+  '16:9': { '480p': [832, 480], '544p': [960, 544],  '768p': [1344, 768],  '1080p': [1920, 1088] },
+  '9:16': { '480p': [480, 832], '544p': [544, 960],  '768p': [768, 1344],  '1080p': [1088, 1920] },
+  '1:1':  { '480p': [608, 608], '544p': [736, 736],  '768p': [992, 992],   '1080p': [1440, 1440] },
+  '4:3':  { '480p': [704, 544], '544p': [832, 640],  '768p': [1152, 864],  '1080p': [1664, 1248] },
+  '3:4':  { '480p': [544, 704], '544p': [640, 832],  '768p': [864, 1152],  '1080p': [1248, 1664] },
+  '21:9': { '480p': [960, 416], '544p': [1120, 480], '768p': [1536, 640],  '1080p': [2176, 928] }
+}
+
+/** Resolves 32px-aligned (width, height) for a video resolution tier and aspect ratio. */
+export function resolveVideoDimensions(
+  tier: VideoResolutionTier,
+  ratio: VideoAspectRatio
+): { width: number; height: number } {
+  const effectiveTier: Exclude<VideoResolutionTier, 'custom'> = tier === 'custom' ? '544p' : tier
+  const pair = VIDEO_PRESET_MATRIX[ratio]?.[effectiveTier] || [960, 544]
+  return { width: pair[0], height: pair[1] }
 }
 
 export const IMAGE_RESOLUTION_TIERS: Array<{ id: Exclude<ImageResolutionTier, 'custom'>; label: string; hint: string }> = [

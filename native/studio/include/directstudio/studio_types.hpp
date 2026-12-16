@@ -89,6 +89,8 @@ struct StudioShot {
     std::string audio_prompt;
     int width = 960;
     int height = 544;
+    std::string video_resolution = "544p";   // 480p | 544p | 768p | 1080p | custom
+    std::string video_aspect_ratio = "16:9"; // 16:9 | 9:16 | 1:1 | 4:3 | 3:4 | 21:9
     int frames = 56;     // auto-snapped to 17k + 5
     double fps = 24.0;
     int steps = 8;

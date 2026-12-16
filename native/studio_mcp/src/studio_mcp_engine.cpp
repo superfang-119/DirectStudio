@@ -365,10 +365,31 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             else return tool_error("Invalid preferredTier: " + args.at("preferredTier").get<std::string>());
         }
         s.prompt = args.value("prompt", "");
-        if (args.contains("width") && args.at("width").is_number_integer()) s.width = args.at("width").get<int>();
-        if (args.contains("height") && args.at("height").is_number_integer()) s.height = args.at("height").get<int>();
-        if (args.contains("frames") && args.at("frames").is_number_integer()) s.frames = args.at("frames").get<int>();
         if (args.contains("fps") && args.at("fps").is_number()) s.fps = args.at("fps").get<double>();
+        if (args.contains("resolution") && args.at("resolution").is_string()) {
+            s.video_resolution = args.at("resolution").get<std::string>();
+        } else if (args.contains("videoResolution") && args.at("videoResolution").is_string()) {
+            s.video_resolution = args.at("videoResolution").get<std::string>();
+        }
+        if (args.contains("aspectRatio") && args.at("aspectRatio").is_string()) {
+            s.video_aspect_ratio = args.at("aspectRatio").get<std::string>();
+        } else if (args.contains("videoAspectRatio") && args.at("videoAspectRatio").is_string()) {
+            s.video_aspect_ratio = args.at("videoAspectRatio").get<std::string>();
+        }
+        const bool has_explicit_w = args.contains("width") && args.at("width").is_number_integer();
+        const bool has_explicit_h = args.contains("height") && args.at("height").is_number_integer();
+        if (has_explicit_w) s.width = args.at("width").get<int>();
+        if (has_explicit_h) s.height = args.at("height").get<int>();
+        if (!has_explicit_w && !has_explicit_h && s.mode != ShotMode::Image && s.video_resolution != "custom") {
+            const auto dims = resolve_video_preset_dims(s.video_resolution, s.video_aspect_ratio);
+            s.width = dims.first;
+            s.height = dims.second;
+        }
+        if (args.contains("frames") && args.at("frames").is_number_integer()) {
+            s.frames = args.at("frames").get<int>();
+        } else if (args.contains("durationSec") && args.at("durationSec").is_number()) {
+            s.frames = frames_from_duration_sec(args.at("durationSec").get<double>(), s.fps);
+        }
         if (args.contains("steps") && args.at("steps").is_number_integer()) s.steps = args.at("steps").get<int>();
         if (args.contains("seed") && args.at("seed").is_number_integer()) s.seed = args.at("seed").get<int64_t>();
         if (args.contains("spark") && args.at("spark").is_boolean()) s.spark = args.at("spark").get<bool>();

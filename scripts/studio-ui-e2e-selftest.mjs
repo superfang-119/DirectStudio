@@ -1056,8 +1056,30 @@ async function runSuite(cdp, workspaceDir) {
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   })()`)
   const cnControlsOk = await waitFor(() => evalJson(`Boolean(document.querySelector('[data-testid="input-motion-strength"]') && document.querySelector('[data-testid="input-motion-end-pct"]'))`), 'controlnet sliders')
+  await clickSelector('[data-testid="video-res-768p"]')
+  await clickSelector('[data-testid="video-ratio-9-16"]')
+  const vid768_916 = await waitFor(() => evalJson(`(() => {
+    const w = Number(document.querySelector('[data-testid="video-width-input"]')?.value || 0);
+    const h = Number(document.querySelector('[data-testid="video-height-input"]')?.value || 0);
+    return (w === 768 && h === 1344) ? { w, h } : null;
+  })()`), 'video 768p 9:16 dims 768x1344')
+  await clickSelector('[data-testid="btn-video-swap-dims"]')
+  const vidSwapped = await waitFor(() => evalJson(`(() => {
+    const w = Number(document.querySelector('[data-testid="video-width-input"]')?.value || 0);
+    const h = Number(document.querySelector('[data-testid="video-height-input"]')?.value || 0);
+    return (w === 1344 && h === 768) ? { w, h } : null;
+  })()`), 'video swapped dims 1344x768')
+  await clickSelector('[data-testid="video-dur-5s"]')
+  const vidDur5s = await waitFor(() => evalJson(`(() => {
+    const f = Number(document.querySelector('[data-testid="video-frames-input"]')?.value || 0);
+    return f === 124 ? f : null;
+  })()`), 'video 5s -> 124f')
+
   await captureWindowPng('09_video_modes_motion2va_dark.png')
-  // Restore back to omniref_motion + fl2va so project state stays tidy
+  // Restore back to omniref_motion + fl2va + 544p 16:9 56f so project state stays tidy
+  await clickSelector('[data-testid="video-res-544p"]')
+  await clickSelector('[data-testid="video-ratio-16-9"]')
+  await clickSelector('[data-testid="video-dur-2s"]')
   await evalJson(`(() => {
     const sel = document.querySelector('[data-testid="select-motion-engine"]');
     if (!sel) return;
@@ -1069,8 +1091,8 @@ async function runSuite(cdp, workspaceDir) {
 
   assertCheck(
     'STUDIO_UI.14_four_video_modes_and_motion2va',
-    Boolean(t2vaOk && i2vaOk && ref2vaOk && motionMounted && cnControlsOk),
-    `t2va=${t2vaOk} i2va=${i2vaOk} ref2va=${ref2vaOk} motion2va=${motionMounted} cn=${cnControlsOk}`
+    Boolean(t2vaOk && i2vaOk && ref2vaOk && motionMounted && cnControlsOk && vid768_916 && vidSwapped && vidDur5s === 124),
+    `t2va=${t2vaOk} i2va=${i2vaOk} ref2va=${ref2vaOk} motion2va=${motionMounted} cn=${cnControlsOk} vid768=${vid768_916?.w}x${vid768_916?.h} swap=${vidSwapped?.w}x${vidSwapped?.h} dur5s=${vidDur5s}f`
   )
 
   // 15. Zero Console Errors & Zero Uncaught Exceptions

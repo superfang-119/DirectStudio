@@ -513,10 +513,71 @@ int align_h3_frames(int frames) {
     return std::clamp(17 * k + 5, 5, 362);
 }
 
+int frames_from_duration_sec(double duration_sec, double fps) {
+    const double eff_fps = fps > 0.0 ? fps : 24.0;
+    const int raw_frames = static_cast<int>(std::lround(std::clamp(duration_sec, 0.2, 20.0) * eff_fps));
+    return align_h3_frames(raw_frames);
+}
+
 int align_dim_32(int dim) {
     const int clamped = std::max(64, dim);
     const int aligned = ((clamped + 16) / 32) * 32;
     return std::max(64, aligned);
+}
+
+std::pair<int, int> resolve_video_preset_dims(const std::string& resolution, const std::string& aspect_ratio) {
+    const std::string r = lower_ascii(resolution);
+    const std::string a = lower_ascii(aspect_ratio);
+    int tier = 1; // 0=480p, 1=544p, 2=768p, 3=1080p
+    if (r == "480p" || r == "fast") tier = 0;
+    else if (r == "768p" || r == "0.98mp") tier = 2;
+    else if (r == "1080p" || r == "fhd" || r == "2k") tier = 3;
+
+    struct Row { const char* ratio; std::array<std::pair<int, int>, 4> dims; };
+    static const std::array<Row, 6> kMatrix = {{
+        {"16:9", {{{832, 480}, {960, 544},  {1344, 768},  {1920, 1088}}}},
+        {"9:16", {{{480, 832}, {544, 960},  {768, 1344},  {1088, 1920}}}},
+        {"1:1",  {{{608, 608}, {736, 736},  {992, 992},   {1440, 1440}}}},
+        {"4:3",  {{{704, 544}, {832, 640},  {1152, 864},  {1664, 1248}}}},
+        {"3:4",  {{{544, 704}, {640, 832},  {864, 1152},  {1248, 1664}}}},
+        {"21:9", {{{960, 416}, {1120, 480}, {1536, 640},  {2176, 928}}}}
+    }};
+    for (const auto& row : kMatrix) {
+        if (a == row.ratio) {
+            return row.dims[static_cast<size_t>(tier)];
+        }
+    }
+    return kMatrix[0].dims[static_cast<size_t>(tier)];
+}
+
+std::pair<int, int> compute_video_render_dims(const StudioShot& shot, QualityTier tier) {
+    const int base_w = align_dim_32(shot.width > 0 ? shot.width : 960);
+    const int base_h = align_dim_32(shot.height > 0 ? shot.height : 544);
+    auto infer_ratio = [&]() -> std::string {
+        if (!shot.video_aspect_ratio.empty() && shot.video_aspect_ratio != "custom") {
+            return shot.video_aspect_ratio;
+        }
+        const double r = static_cast<double>(base_w) / std::max(1, base_h);
+        if (r >= 2.0) return "21:9";
+        if (r >= 1.55) return "16:9";
+        if (r >= 1.15) return "4:3";
+        if (r <= 0.65) return "9:16";
+        if (r <= 0.85) return "3:4";
+        return "1:1";
+    };
+    if (tier == QualityTier::Native1080p) {
+        if (static_cast<int64_t>(base_w) * base_h < 1500000LL) {
+            return resolve_video_preset_dims("1080p", infer_ratio());
+        }
+        return {base_w, base_h};
+    }
+    if (tier == QualityTier::BalancedLatentUp || tier == QualityTier::Refine7B) {
+        if (static_cast<int64_t>(base_w) * base_h > 900000LL) {
+            return {align_dim_32(base_w / 2), align_dim_32(base_h / 2)};
+        }
+        return {base_w, base_h};
+    }
+    return {base_w, base_h};
 }
 
 std::pair<int, int> resolve_image_preset_dims(const std::string& resolution, const std::string& aspect_ratio) {
@@ -815,28 +876,7 @@ std::vector<std::string> build_tela_render_args(
     const bool is_omni = is_ref2va || is_motion2va;
     const std::string& ckpt = is_omni ? cfg.h3_ref2va_checkpoint : cfg.h3_fl2va_checkpoint;
 
-    const bool is_square = (shot.width > 0 && shot.height > 0 && std::abs(shot.width - shot.height) <= 64);
-    int gen_w = 960;
-    int gen_h = 544;
-    if (tier == QualityTier::Native1080p) {
-        if (is_square) {
-            gen_w = 1344;
-            gen_h = 1344;
-        } else if (shot.height > shot.width && shot.width > 0) {
-            gen_w = align_dim_32(shot.width >= 960 ? shot.width : 1088);
-            gen_h = align_dim_32(shot.height >= 1280 ? shot.height : 1920);
-        } else {
-            gen_w = align_dim_32(shot.width > 1280 ? shot.width : 1920);
-            gen_h = align_dim_32(shot.height > 720 ? shot.height : 1088);
-        }
-    } else if (is_square) {
-        gen_w = 736;
-        gen_h = 736;
-    } else if (shot.height > shot.width && shot.width > 0) {
-        // Portrait aspect
-        gen_w = 544;
-        gen_h = 960;
-    }
+    const auto [gen_w, gen_h] = compute_video_render_dims(shot, tier);
 
     const int steps = is_omni
         ? (shot.steps > 0 ? std::clamp(shot.steps, 4, 30) : 8)

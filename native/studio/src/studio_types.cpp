@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -377,8 +378,12 @@ nlohmann::json to_json(const StudioShot& s) {
     j["audioPrompt"] = s.audio_prompt;
     j["width"] = s.width;
     j["height"] = s.height;
+    j["videoResolution"] = s.video_resolution;
+    j["videoAspectRatio"] = s.video_aspect_ratio;
     j["frames"] = s.frames;
     j["fps"] = s.fps;
+    const double eff_fps = s.fps > 0.0 ? s.fps : 24.0;
+    j["durationSec"] = std::round((static_cast<double>(s.frames) / eff_fps) * 100.0) / 100.0;
     j["steps"] = s.steps;
     j["seed"] = s.seed;
     j["spark"] = s.spark;
@@ -429,6 +434,8 @@ StudioShot shot_from_json(const nlohmann::json& j) {
     read_opt(j, "audioPrompt", s.audio_prompt);
     read_opt(j, "width", s.width);
     read_opt(j, "height", s.height);
+    read_opt(j, "videoResolution", s.video_resolution);
+    read_opt(j, "videoAspectRatio", s.video_aspect_ratio);
     read_opt(j, "frames", s.frames);
     read_opt(j, "fps", s.fps);
     read_opt(j, "steps", s.steps);
