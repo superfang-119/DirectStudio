@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { buildAgentMcpConfigs } from '../shared/studioTypes'
-import { configureAgentHost, detectAllAgentHosts } from './mcpHosts'
+import { configureAgentHost, detectAllAgentHosts, installHostSkills } from './mcpHosts'
+import { cancelByoaDirectorTurn, discoverLocalByoaAgents, runByoaDirectorTurn } from './byoaAgents'
 import { studioBridge } from './studioBridge'
 
 protocol.registerSchemesAsPrivileged([
@@ -77,9 +78,43 @@ function registerIpc(): void {
     return detectAllAgentHosts()
   })
 
-  ipcMain.handle('studio:setupAgentHost', (_evt, host: string, transport: 'stdio' | 'http' = 'stdio') => {
+  ipcMain.handle('studio:setupAgentHost', (_evt, host: string, transport: 'stdio' | 'http' = 'stdio', installSkills = true) => {
     const st = studioBridge.getMcpStatus()
-    return configureAgentHost(host, transport, studioBridge.locateCliExePath(), st.url || 'http://127.0.0.1:47921/mcp')
+    return configureAgentHost(host, transport, studioBridge.locateCliExePath(), st.url || 'http://127.0.0.1:47921/mcp', installSkills)
+  })
+
+  ipcMain.handle('studio:installAgentSkills', (_evt, host: string) => {
+    return installHostSkills(host)
+  })
+
+  ipcMain.handle('studio:discoverByoaAgents', () => {
+    return discoverLocalByoaAgents()
+  })
+
+  ipcMain.handle(
+    'studio:runByoaTurn',
+    (_evt, opts: { agentId: string; model?: string; prompt: string; projectSummary?: string }) => {
+      const st = studioBridge.getMcpStatus()
+      return runByoaDirectorTurn(
+        {
+          agentId: opts.agentId,
+          model: opts.model,
+          prompt: opts.prompt,
+          mcpUrl: st.url || 'http://127.0.0.1:47921/mcp',
+          workspaceDir: getWorkspaceDefault(),
+          projectSummary: opts.projectSummary || ''
+        },
+        (evt) => {
+          if (mainWin && !mainWin.isDestroyed()) {
+            mainWin.webContents.send('studio:byoaEvent', evt)
+          }
+        }
+      )
+    }
+  )
+
+  ipcMain.handle('studio:cancelByoaTurn', () => {
+    return cancelByoaDirectorTurn()
   })
 
   ipcMain.handle('studio:pickFile', async (_evt, opts?: { title?: string; filters?: Array<{ name: string; extensions: string[] }> }) => {
@@ -234,6 +269,7 @@ if (!gotInstanceLock) {
 }
 
 app.on('before-quit', () => {
+  cancelByoaDirectorTurn()
   studioBridge.shutdown()
 })
 

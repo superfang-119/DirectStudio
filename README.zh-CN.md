@@ -4,16 +4,16 @@
 
 # DirectStudio
 
-**开源本地优先 C++20 AI 自媒体制片工作台 —— 38 工具全软件 MCP 控制、三卡资产库、Draft→1088p 分级渲染调度，以及与 [DirectCut](https://github.com/superfang-119/DirectCut) 的无损 `.room` 一键联动。**
+**开源本地优先 C++20 AI 自媒体制片工作台 —— 44 工具原生 BYOA Headless MCP、无限画布 DAG、本地配音口型同步、Draft→1088p 分级调度，以及与 [DirectCut](https://github.com/superfang-119/DirectCut) 的无损 `.room` 一键联动。**
 
 [![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-ff4a1c?style=for-the-badge&logo=github)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
 [![Windows x64](https://img.shields.io/badge/Download-Windows%20x64-0078d6?style=for-the-badge&logo=windows)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
-[![MCP Tools 38/38](https://img.shields.io/badge/MCP%20Tools-38%2F38%20(100%25)-10b981?style=for-the-badge)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
+[![MCP Tools 44/44](https://img.shields.io/badge/MCP%20Tools-44%2F44%20(100%25)-10b981?style=for-the-badge)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
 [![License GPLv3 OR Commercial](https://img.shields.io/badge/License-GPLv3%20%2F%20Commercial-3b82f6?style=for-the-badge)](LICENSE)
 
 [下载 v1.0.0 安装包](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0) ·
 [核心特性](#-为什么选择-directstudio) ·
-[30 秒接入 AI 智能体](#-30-秒接入-ai-智能体3838-mcp) ·
+[30 秒接入 AI 智能体](#-30-秒接入-ai-智能体4444-mcp-12-宿主原生-byoa) ·
 [从源码构建](#-从源码构建windows-x64) ·
 [兄弟剪辑器 DirectCut](https://github.com/superfang-119/DirectCut) ·
 [English](README.md)
@@ -32,7 +32,8 @@
 
 传统 AI 视频工作流往往分散在零碎的脚本、网页端抽卡与手动文件搬运中。**DirectStudio** 作为 **[DirectCut](https://github.com/superfang-119/DirectCut)** 的官方同系列 AI 前期制片工作台，基于 **C++20 + Node-API v8 + Electron 35 + React 19** 构建，让人类导演与外部 AI 智能体在同一块实时画布上协同制片：
 
-- 🤖 **38 / 38 全软件 MCP（Streamable HTTP `:47921/mcp` + `--mcp` Stdio）**：新建工程、多模型三卡生图、RefMod 概念烘焙、提示词门禁编译、Draft/Refine 队列渲染、FFmpeg QA 与送入 DirectCut 全部原生暴露为 MCP 工具，内置批量原子回滚与 HTTP `403` DNS Rebinding 防护。
+- 🤖 **原生 BYOA，用编程 Agent 执导整部短剧（44 / 44 Headless MCP + 7 Resources）**：支持 **GPT-6.3 Astra / Codex**、**Claude Code**、**DeepSeek（DSH）**、**Antigravity**、**WorkBuddy**、**OpenCode**、**Cursor**、**Gemini CLI** 与 **Kimi Code**，既可外部通过 `:47921/mcp` / `--mcp` 接入，也能在桌面端 **「🤖 BYOA 导演」** 抽屉直接驱动本机 CLI 流式执导！涵盖整部短剧原子搭架（`build_drama_workflow`）、乐观锁无限画布 DAG（`get_canvas_graph` / `mutate_canvas_graph`）、多模态 Base64 读帧（`includeImage: true`）、48kHz 本地配音（`synthesize_voiceover`，自动路由 IndexTTS 2.5 / VoxCPM2 / Windows SAPI）、Tela `--audio` 口型同步（`apply_lip_sync`）、SRT 字幕编排（`manage_subtitles`）与 `-14 LUFS` BGM 混音 + libass 字幕烧录/封装成片（`export_rough_cut`），内置批量原子回滚与 HTTP `403` DNS Rebinding 防护。
+- 🕸️ **交互式无限画布（`🕸 无限画布`）与 12 宿主便携导演技能包**：提供拖拽平移缩放的 SVG 无限画布视图，统一编排角色/道具/场景卡、48kHz 配音 WAV、分镜节点、字幕轨与成片交付；附带 `skills/directstudio-director` 与 `skills/directstudio-short-drama` 便携技能，可通过 `pnpm setup:mcp -- --host <id> --install-skills` 一键部署至 12 类编程宿主。
 - 🎞️ **四大 AI 视频生成模态全打通（文生 · 图生/首尾帧 · 参考图 · 参考动作 × 时长 · 分辨率 · 6 比例）**：在导演参数检查器内一键切换 **文生视频（`t2va`）**、**图生视频（`i2va` / `fl2va` 首尾双帧锚定）**、**参考图生视频（`ref2va` 多卡 `<Picture N>` + `<RefMod>` + `--ref-cache dna` 缓存）** 与 **参考动作生视频（`motion2va`）**；动作迁移双引擎原生支持 **OmniRef 视频动作特征驱动（`0.25mp` + 跟随参考声轨/节奏）** 与 **Fun ControlNet Union（自动 FFmpeg 提取 Canny 轮廓引导视频 + 强度/截止步可调）**；全模式支持 **时长（`2s/3s/5s/8s/10s/15s` 自动对齐 `17k+5` 帧）**、**分辨率档位（`480p / 544p / 768p / 1080p / 自定义`）** 与 **6 种比例（`16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9`）**。
 - 🎨 **独立 AI 绘图工作台（文生图 & 图片编辑 × 分辨率档位 × 8 种宽高比）**：顶栏一键切换「🎬 视频制片 / 🎨 AI 绘图 / 🔍 超分放大」三栏暗房界面，主力原生支持 **[MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)** 与 **[Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)**（自动识别 `INT8` / `BF16` / `W4A8` / `NVFP4` 多精度并匹配对应 Text Encoder 与 VAE）；完整覆盖 **文生图（`t2i`）**、**指令式图片编辑（`--ref` / Ideogram `--snapback on` 背景像素锁定）**、**画笔局部蒙版重绘（`--canvas` + `--mask` + `--denoise`）** 及 **原图 vs 编辑前后卷帘对比**；提供 `720p / 1K / 1.5K / 2K / 自定义` 分辨率档位与 `1:1 / 16:9 / 9:16 / 3:4 / 4:3 / 2:3 / 3:2 / 21:9` 宽高比联动、一键超分与直转 `I2VA` 视频镜头。
 
@@ -74,12 +75,12 @@ DirectStudio 会自动扫描本地模型目录并根据权重文件名动态匹�
 
 ### 方式一：直接下载安装包
 1. 前往 **[Releases v1.0.0](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)** 下载 **`DirectStudio-1.0.0-win-x64-setup.exe`** 或免安装便携版 **`-portable.exe`**。
-2. 本地配置好 **[Tela](https://github.com/sfumato-ai/tela)**（`v0.5.21+`，位于 `PATH` 或通过环境变量 `DIRECTSTUDIO_TELA_EXE` 指定）。
+2. 本地配置好 **[Tela](https://github.com/sfumato-ai/tela)**（`v0.5.23+`，位于 `PATH` 或通过环境变量 `DIRECTSTUDIO_TELA_EXE` 指定）。
 3. 启动 **DirectStudio**——内置 FFmpeg 9.1（GNU LGPL v3.0）与 `:47921/mcp` 通道自动就绪。
 
-### 方式二：30 秒接入 AI 智能体（38/38 MCP）
+### 方式二：30 秒接入 AI 智能体（44/44 MCP · 12 宿主原生 BYOA）
 
-在 **Claude Code**、**Codex**、**Cursor** 或 **Antigravity** 中填入 HTTP 地址即可直连桌面实时工作台：
+在 **Codex (GPT-6.3 Astra)**、**Claude Code**、**DeepSeek（DSH）**、**Antigravity**、**WorkBuddy**、**Cursor**、**OpenCode**、**Gemini CLI** 或 **Kimi Code** 中填入 HTTP 地址即可直连桌面实时工作台（也可在顶栏点击「🤖 BYOA」直接调度本机已安装的编程 Agent）：
 
 ```json
 {
@@ -91,7 +92,7 @@ DirectStudio 会自动扫描本地模型目录并根据权重文件名动态匹�
 }
 ```
 
-也可直接执行一键配置命令 `pnpm setup:mcp -- --host agy`（支持 `agy` / `claude` / `claude-desktop` / `codex` / `cursor` / `opencode`）并使用 `pnpm mcp:check` 校验 38 工具与 5 项 MCP Resources，或手动以无头 Stdio 模式接入：
+也可直接执行一键配置命令 `pnpm setup:mcp -- --host agy --install-skills`（支持 12 宿主：`agy` / `codex` / `claude` / `claude-desktop` / `dsh` / `workbuddy` / `cursor` / `opencode` / `gemini` / `kimi` / `hermes` / `qwen`，自动写入 MCP 并安装 `skills/directstudio-*` 导演技能）并使用 `pnpm mcp:check` 校验 44 工具与 7 项 MCP Resources，或手动以无头 Stdio 模式接入：
 
 ```json
 {

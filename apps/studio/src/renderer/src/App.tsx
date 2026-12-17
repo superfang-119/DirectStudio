@@ -10,6 +10,7 @@ import {
   resolveImageDimensions,
   type AgentHostStatus,
   type AssetKind,
+  type ByoaAgentInfo,
   type ImageAspectRatio,
   type ImageModelId,
   type ImageResolutionTier,
@@ -19,13 +20,17 @@ import {
   type QualityTier,
   type RenderJob,
   type StudioAsset,
+  type StudioCanvasGraph,
   type StudioStateSnapshot,
+  type StudioSubtitleCue,
   type StudioTemplateInfo,
   type TelaHardwareStatus,
   type UpscalerEngineId,
   type WorkspaceMode
 } from '@shared/studioTypes'
 import { AssetSidebar } from './components/AssetSidebar'
+import { ByoaDirectorDrawer } from './components/ByoaDirectorDrawer'
+import { CanvasStudioView } from './components/CanvasStudioView'
 import { ImageStudioView } from './components/ImageStudioView'
 import { MonitorStage } from './components/MonitorStage'
 import { ShotInspector } from './components/ShotInspector'
@@ -38,7 +43,10 @@ export const App: React.FC = () => {
   const [jobs, setJobs] = useState<RenderJob[]>([])
   const [livePreview, setLivePreview] = useState<LivePreviewState | null>(null)
   const [hwStatus, setHwStatus] = useState<TelaHardwareStatus | null>(null)
-  const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, port: 47921, url: '', toolCount: 38 })
+  const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, port: 47921, url: '', toolCount: 44 })
+  const [canvasGraph, setCanvasGraph] = useState<StudioCanvasGraph | null>(null)
+  const [byoaAgents, setByoaAgents] = useState<ByoaAgentInfo[]>([])
+  const [showByoaDrawer, setShowByoaDrawer] = useState(false)
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('video')
   const [upscalePreselectAssetId, setUpscalePreselectAssetId] = useState('')
@@ -97,8 +105,26 @@ export const App: React.FC = () => {
   }, [])
 
   const refreshHardware = useCallback(async () => {
-    const r = await window.directStudio.callTool<TelaHardwareStatus>('get_hardware_and_tela_status')
+    const [r, ba] = await Promise.all([
+      window.directStudio.callTool<TelaHardwareStatus>('get_hardware_and_tela_status'),
+      window.directStudio.discoverByoaAgents().catch(() => [])
+    ])
     if (r.ok && r.data) setHwStatus(r.data)
+    if (Array.isArray(ba)) setByoaAgents(ba)
+  }, [])
+
+  const refreshCanvasGraph = useCallback(async (autoLayout = false) => {
+    const r = await window.directStudio.callTool<StudioCanvasGraph & { ok?: boolean }>('get_canvas_graph', {
+      autoSync: true,
+      autoLayout
+    })
+    if (r.ok && r.data) {
+      setCanvasGraph({
+        revision: r.data.revision,
+        nodes: r.data.nodes || [],
+        edges: r.data.edges || []
+      })
+    }
   }, [])
 
   useEffect(() => {
@@ -363,7 +389,10 @@ export const App: React.FC = () => {
         busy={busy}
         hwStatus={hwStatus}
         mcpStatus={mcpStatus}
+        byoaReadyCount={byoaAgents.filter((a) => a.installed).length}
+        byoaDrawerOpen={showByoaDrawer}
         onChangeWorkspaceMode={(m) => setWorkspaceMode(m)}
+        onToggleByoaDrawer={() => setShowByoaDrawer((v) => !v)}
         onNewProject={() => void runAction('new_studio_project', { name: '新建自媒体制片' }, '已新建工程')}
         onOpenTemplatesModal={() => setShowTemplatesModal(true)}
         onOpenProject={() => void handleOpenProject()}
@@ -388,7 +417,57 @@ export const App: React.FC = () => {
         onSendToDirectCut={() => void handleSendToDirectCut()}
       />
 
-      {workspaceMode === 'image' ? (
+      {workspaceMode === 'canvas' ? (
+        <CanvasStudioView
+          graph={canvasGraph}
+          subtitles={(project?.subtitles || []) as StudioSubtitleCue[]}
+          busy={busy}
+          onRefreshGraph={refreshCanvasGraph}
+          onMutateGraph={async (ops, expectedRevision, quiet) => {
+            const res = await runAction<StudioCanvasGraph>('mutate_canvas_graph', {
+              ...ops,
+              ...(expectedRevision !== undefined ? { expectedRevision } : {})
+            }, quiet ? undefined : '画布已更新', false)
+            if (res) {
+              setCanvasGraph({ revision: res.revision, nodes: res.nodes || [], edges: res.edges || [] })
+              return true
+            }
+            return false
+          }}
+          onOpenShot={(shotId) => {
+            void runAction('set_studio_ui', { selectedShotId: shotId }, undefined, false)
+            setWorkspaceMode('video')
+          }}
+          onSynthesizeAndLipSync={async (shotId, text, speaker) => {
+            const vo = await runAction<{ outputPath: string; durationSec: number }>('synthesize_voiceover', {
+              shotId,
+              text,
+              speaker,
+              engine: 'auto',
+              bindToShot: true,
+              updateSubtitle: true
+            }, undefined)
+            if (!vo) return
+            await runAction('apply_lip_sync', { shotId, tier: 'draft', async: true }, `已合成 ${vo.durationSec.toFixed(2)}s 配音并提交口型同步渲染`, false)
+            await refreshCanvasGraph(false)
+          }}
+          onAutoSubtitles={async () => {
+            const r = await runAction<{ cueCount: number }>('manage_subtitles', { action: 'auto_from_shots' })
+            if (r) {
+              notify(`已自动生成 ${r.cueCount} 条时间轴字幕`)
+              await refreshCanvasGraph(false)
+            }
+          }}
+          onExportSubtitledCut={async () => {
+            const r = await runAction<{ outputPath: string; srtPath?: string; burnedSubtitles?: boolean }>('export_rough_cut', {
+              burnSubtitles: true,
+              embedSubtitles: true,
+              normalizeLoudness: true
+            })
+            if (r) notify(`已导出带字幕成片: ${r.outputPath}`)
+          }}
+        />
+      ) : workspaceMode === 'image' ? (
         <ImageStudioView
           assets={assets}
           selectedAssetId={uiState?.selectedAssetId || ''}
@@ -619,17 +698,28 @@ export const App: React.FC = () => {
         </>
       )}
 
+      <ByoaDirectorDrawer
+        open={showByoaDrawer}
+        projectSummary={`${project?.name || 'Untitled'} · ${assets.length} assets · ${shots.length} shots`}
+        onClose={() => setShowByoaDrawer(false)}
+        onRefreshWorkspace={async () => {
+          await refreshState()
+          await refreshCanvasGraph(false)
+        }}
+        onNotify={notify}
+      />
+
       {mcpModalConfigs && (
         <div className="modal-backdrop" onClick={() => setMcpModalConfigs(null)}>
           <div className="modal-card" data-testid="modal-mcp" onClick={(e) => e.stopPropagation()}>
             <div className="panel-header">
-              <span className="panel-title">一键接入 AI 智能体 (38/38 MCP 全可控)</span>
+              <span className="panel-title">一键接入 AI 智能体 (44/44 MCP 全可控 · 12 宿主)</span>
               <button className="btn btn-xs" onClick={() => setMcpModalConfigs(null)}>关闭</button>
             </div>
             <div className="modal-body">
               {agentHosts.length > 0 && (
                 <div style={{ marginBottom: 14, padding: 10, borderRadius: 8, border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
-                  <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 12 }}>🤖 一键自动写入本地 Coding Agent MCP 配置（支持 5 项标准 MCP Resources）</div>
+                  <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 12 }}>🤖 一键自动写入本地 Coding Agent MCP 配置与导演技能（支持 7 项标准 MCP Resources）</div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                     {agentHosts.map((h) => (
                       <div key={h.host} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)' }}>
@@ -643,9 +733,9 @@ export const App: React.FC = () => {
                           className="btn btn-xs btn-accent"
                           data-testid={`btn-setup-host-${h.host}`}
                           onClick={async () => {
-                            const res = await window.directStudio.setupAgentHost(h.host, 'stdio')
+                            const res = await window.directStudio.setupAgentHost(h.host, 'stdio', true)
                             if (res.ok) {
-                              notify(`已为 ${res.label} 写入 DirectStudio MCP (${res.transport})`)
+                              notify(`已为 ${res.label} 写入 DirectStudio MCP 与导演技能 (${res.transport})`)
                               setAgentHosts(await window.directStudio.detectAgentHosts())
                             } else {
                               notify(res.error || `写入 ${h.label} 配置失败`, true)
@@ -658,7 +748,7 @@ export const App: React.FC = () => {
                     ))}
                   </div>
                   <div style={{ marginTop: 8, fontSize: 10.5, color: 'var(--text-2)' }}>
-                    内置 MCP Resources：<code>directstudio://skills/director</code> · <code>short-drama</code> · <code>motion2va</code> · <code>upscaler</code> · <code>project/current/state</code>
+                    内置 MCP Resources：<code>directstudio://skills/director</code> · <code>short-drama</code> · <code>drama-byoa</code> · <code>motion2va</code> · <code>upscaler</code> · <code>project/current/state</code> · <code>project/current/canvas</code>
                   </div>
                 </div>
               )}

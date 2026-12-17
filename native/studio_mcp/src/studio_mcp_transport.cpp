@@ -330,7 +330,7 @@ void StudioMcpHttpServer::handle_client(intptr_t client_fd) {
                 {"ok", true},
                 {"app", "directstudio"},
                 {"version", "1.0.0"},
-                {"tools", 38},
+                {"tools", 44},
                 {"port", port_.load()}
             }).dump(),
             h);

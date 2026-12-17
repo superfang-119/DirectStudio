@@ -1142,6 +1142,36 @@ async function runSuite(cdp, workspaceDir) {
     `presets=${presetCardVisible && promptAppendedOk} continuity=${continuityFieldsVisible} audit=${auditModalOk} templateShots=${templateAppliedOk}`
   )
 
+  // 17. Native BYOA Infinite Canvas View & BYOA Director Drawer
+  await clickSelector('[data-testid="mode-canvas"]')
+  const canvasMounted = await waitFor(() => evalJson(`(() => {
+    const view = document.querySelector('[data-testid="view-canvas-studio"]');
+    const badge = document.querySelector('[data-testid="canvas-revision-badge"]')?.textContent || '';
+    const nodes = document.querySelectorAll('.canvas-node-card').length;
+    return (view && badge.includes('Rev #') && nodes >= 3) ? { nodes, badge } : null;
+  })()`), 'infinite canvas view mounted with DAG nodes')
+  await clickSelector('[data-testid="btn-canvas-auto-subtitles"]')
+  await clickSelector('[data-testid="btn-canvas-autolayout"]')
+  await captureWindowPng('12_infinite_canvas_dark.png')
+
+  await clickSelector('[data-testid="btn-byoa-director"]')
+  const byoaDrawerMounted = await waitFor(() => evalJson(`(() => {
+    const drawer = document.querySelector('[data-testid="drawer-byoa"]');
+    const hasCodex = Boolean(document.querySelector('[data-testid="byoa-agent-codex"]'));
+    const hasDsh = Boolean(document.querySelector('[data-testid="byoa-agent-dsh"]'));
+    const hasClaude = Boolean(document.querySelector('[data-testid="byoa-agent-claude"]'));
+    return (drawer && hasCodex && hasDsh && hasClaude) ? true : null;
+  })()`), 'byoa director drawer mounted with local coding agents')
+  await captureWindowPng('13_byoa_director_drawer.png')
+  await clickSelector('[data-testid="btn-close-byoa"]')
+  await clickSelector('[data-testid="mode-video"]')
+
+  assertCheck(
+    'STUDIO_UI.17_infinite_canvas_and_byoa_director',
+    Boolean(canvasMounted && byoaDrawerMounted),
+    `canvasNodes=${canvasMounted?.nodes || 0} byoaDrawer=${byoaDrawerMounted}`
+  )
+
   // 15. Zero Console Errors & Zero Uncaught Exceptions
   const zeroErr = consoleErrors.length === 0 && uncaughtExceptions.length === 0
   if (!zeroErr) {

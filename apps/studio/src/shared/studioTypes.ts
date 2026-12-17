@@ -5,7 +5,7 @@ export type AssetKind = 'character' | 'prop' | 'scene' | 'refmod' | 'audio'
 export type ShotMode = 'image' | 't2va' | 'i2va' | 'fl2va' | 'ref2va' | 'motion2va' | 'upscale_only'
 export type QualityTier = 'draft' | 'balanced_latent_up' | 'native_1080p' | 'refine_7b'
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-export type WorkspaceMode = 'video' | 'image' | 'upscale'
+export type WorkspaceMode = 'video' | 'canvas' | 'image' | 'upscale'
 export type UpscalerEngineId =
   | 'relayvsr_x2'
   | 'relayvsr_x4'
@@ -131,6 +131,8 @@ export interface StudioShot {
   preferredTier: QualityTier
   prompt: string
   audioPrompt: string
+  speaker?: string
+  dialogue?: string
   width: number
   height: number
   videoResolution?: VideoResolutionTier
@@ -160,6 +162,40 @@ export interface StudioShot {
   notes: string
 }
 
+export interface StudioCanvasNode {
+  id: string
+  kind: 'script' | 'character' | 'prop' | 'scene' | 'shot' | 'voice' | 'subtitle' | 'export' | string
+  refId: string
+  label: string
+  x: number
+  y: number
+  width: number
+  height: number
+  data: Record<string, unknown>
+}
+
+export interface StudioCanvasEdge {
+  id: string
+  fromNodeId: string
+  toNodeId: string
+  port: 'ref' | 'first_frame' | 'last_frame' | 'audio' | 'flow' | 'subtitle' | string
+}
+
+export interface StudioCanvasGraph {
+  revision: number
+  nodes: StudioCanvasNode[]
+  edges: StudioCanvasEdge[]
+}
+
+export interface StudioSubtitleCue {
+  id: string
+  shotId: string
+  speaker: string
+  text: string
+  startSec: number
+  endSec: number
+}
+
 export interface StudioProject {
   version: number
   id: string
@@ -169,6 +205,8 @@ export interface StudioProject {
   targetFps: number
   assets: StudioAsset[]
   shots: StudioShot[]
+  canvas?: StudioCanvasGraph
+  subtitles?: StudioSubtitleCue[]
 }
 
 export interface StudioUiState {
@@ -259,7 +297,29 @@ export interface AgentHostSetupResult {
   label: string
   transport: string
   configPath: string
+  skillsInstalled?: boolean
   error?: string
+}
+
+export interface ByoaAgentInfo {
+  id: string
+  label: string
+  binary: string
+  installed: boolean
+  resolvedPath: string
+  defaultModels: string[]
+  mcpConfigured: boolean
+  mcpTransport: string
+  description: string
+}
+
+export interface ByoaStreamEvent {
+  type: 'start' | 'log' | 'assistant' | 'tool' | 'done' | 'error'
+  agentId: string
+  model?: string
+  text: string
+  exitCode?: number
+  timestamp: string
 }
 
 export const STUDIO_TEMPLATES: StudioTemplateInfo[] = [

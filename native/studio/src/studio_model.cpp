@@ -166,6 +166,8 @@ bool StudioModel::update_shot(const std::string& shot_id, const nlohmann::json& 
     if (patch.contains("title") && patch.at("title").is_string()) s->title = patch.at("title").get<std::string>();
     if (patch.contains("prompt") && patch.at("prompt").is_string()) s->prompt = patch.at("prompt").get<std::string>();
     if (patch.contains("audioPrompt") && patch.at("audioPrompt").is_string()) s->audio_prompt = patch.at("audioPrompt").get<std::string>();
+    if (patch.contains("speaker") && patch.at("speaker").is_string()) s->speaker = patch.at("speaker").get<std::string>();
+    if (patch.contains("dialogue") && patch.at("dialogue").is_string()) s->dialogue = patch.at("dialogue").get<std::string>();
     if (patch.contains("mode") && patch.at("mode").is_string()) {
         if (auto m = parse_shot_mode(patch.at("mode").get<std::string>())) s->mode = *m;
     }
@@ -355,6 +357,351 @@ bool StudioModel::delete_take(const std::string& shot_id, const std::string& tak
         else s->active_take_id = s->takes.back().id;
     }
     return true;
+}
+
+namespace {
+
+std::string asset_canvas_kind(AssetKind k) {
+    switch (k) {
+        case AssetKind::Character: return "character";
+        case AssetKind::Prop:      return "prop";
+        case AssetKind::Scene:     return "scene";
+        case AssetKind::RefMod:    return "character";
+        case AssetKind::Audio:     return "voice";
+    }
+    return "character";
+}
+
+StudioCanvasGraph build_synced_canvas_graph(const StudioProject& proj, bool force_layout) {
+    StudioCanvasGraph out;
+    out.revision = std::max<int64_t>(1, proj.canvas.revision);
+
+    std::unordered_map<std::string, StudioCanvasNode> prev_by_id;
+    for (const auto& n : proj.canvas.nodes) {
+        prev_by_id[n.id] = n;
+    }
+
+    auto make_or_preserve = [&](const std::string& id,
+                                const std::string& kind,
+                                const std::string& ref_id,
+                                const std::string& label,
+                                double def_x,
+                                double def_y,
+                                nlohmann::json data) -> StudioCanvasNode {
+        StudioCanvasNode node;
+        node.id = id;
+        node.kind = kind;
+        node.ref_id = ref_id;
+        node.label = label;
+        node.width = 240.0;
+        node.height = 132.0;
+        node.data = std::move(data);
+        auto it = prev_by_id.find(id);
+        if (!force_layout && it != prev_by_id.end()) {
+            node.x = it->second.x;
+            node.y = it->second.y;
+            node.width = it->second.width > 120.0 ? it->second.width : 240.0;
+            node.height = it->second.height > 64.0 ? it->second.height : 132.0;
+        } else {
+            node.x = def_x;
+            node.y = def_y;
+        }
+        return node;
+    };
+
+    std::set<std::string> valid_node_ids;
+    int col0_idx = 0;
+    int col1_idx = 0;
+    for (const auto& a : proj.assets) {
+        const std::string nid = "node_asset_" + a.id;
+        const bool is_audio = (a.kind == AssetKind::Audio);
+        const double x = is_audio ? 360.0 : 40.0;
+        const double y = 40.0 + (is_audio ? col1_idx++ : col0_idx++) * 168.0;
+        nlohmann::json nd = {
+            {"assetKind", to_string(a.kind)},
+            {"filePath", a.file_path},
+            {"duration", a.duration},
+            {"hasFile", !a.file_path.empty()}
+        };
+        out.nodes.push_back(make_or_preserve(
+            nid,
+            asset_canvas_kind(a.kind),
+            a.id,
+            a.name.empty() ? to_string(a.kind) : a.name,
+            x,
+            y,
+            std::move(nd)));
+        valid_node_ids.insert(nid);
+    }
+
+    int col2_idx = 0;
+    for (const auto& s : proj.shots) {
+        const std::string nid = "node_shot_" + s.id;
+        const double x = 680.0;
+        const double y = 40.0 + (col2_idx++) * 176.0;
+        const auto* tk = s.resolved_take();
+        nlohmann::json nd = {
+            {"code", s.code},
+            {"mode", to_string(s.mode)},
+            {"resolution", s.video_resolution},
+            {"aspectRatio", s.video_aspect_ratio},
+            {"frames", s.frames},
+            {"speaker", s.speaker},
+            {"dialogue", s.dialogue},
+            {"takeCount", s.takes.size()},
+            {"hasTake", tk != nullptr},
+            {"takePath", tk ? tk->output_path : ""}
+        };
+        out.nodes.push_back(make_or_preserve(
+            nid,
+            "shot",
+            s.id,
+            (s.code.empty() ? "Shot" : s.code) + " · " + (s.title.empty() ? "Untitled" : s.title),
+            x,
+            y,
+            std::move(nd)));
+        valid_node_ids.insert(nid);
+    }
+
+    if (!proj.subtitles.empty()) {
+        const std::string sub_id = "node_subtitle_track";
+        out.nodes.push_back(make_or_preserve(
+            sub_id,
+            "subtitle",
+            "subtitles",
+            "字幕轨 (" + std::to_string(proj.subtitles.size()) + " cues)",
+            1040.0,
+            40.0,
+            {{"cueCount", proj.subtitles.size()}}));
+        valid_node_ids.insert(sub_id);
+    }
+
+    const std::string exp_id = "node_export_master";
+    out.nodes.push_back(make_or_preserve(
+        exp_id,
+        "export",
+        "export",
+        "FFmpeg 成片 / DirectCut .room",
+        1040.0,
+        proj.subtitles.empty() ? 40.0 : 220.0,
+        {{"targetWidth", proj.target_width}, {"targetHeight", proj.target_height}, {"fps", proj.target_fps}}));
+    valid_node_ids.insert(exp_id);
+
+    // Preserve user custom nodes (e.g. script notes) whose IDs do not collide with managed prefixes
+    for (const auto& prev_n : proj.canvas.nodes) {
+        if (valid_node_ids.count(prev_n.id)) continue;
+        if (prev_n.id.rfind("node_asset_", 0) == 0 ||
+            prev_n.id.rfind("node_shot_", 0) == 0 ||
+            prev_n.id == "node_subtitle_track" ||
+            prev_n.id == "node_export_master") {
+            continue;
+        }
+        out.nodes.push_back(prev_n);
+        valid_node_ids.insert(prev_n.id);
+    }
+
+    std::set<std::string> edge_keys;
+    auto push_edge = [&](const std::string& id,
+                         const std::string& from_id,
+                         const std::string& to_id,
+                         const std::string& port) {
+        if (!valid_node_ids.count(from_id) || !valid_node_ids.count(to_id)) return;
+        const std::string key = from_id + "->" + to_id + ":" + port;
+        if (!edge_keys.insert(key).second) return;
+        out.edges.push_back({id, from_id, to_id, port});
+    };
+
+    for (size_t i = 0; i < proj.shots.size(); ++i) {
+        const auto& s = proj.shots[i];
+        const std::string shot_nid = "node_shot_" + s.id;
+        if (s.first_frame_asset_id.has_value()) {
+            const std::string src = "node_asset_" + *s.first_frame_asset_id;
+            push_edge("edge_ff_" + s.id, src, shot_nid, "first_frame");
+        }
+        if (s.last_frame_asset_id.has_value()) {
+            const std::string src = "node_asset_" + *s.last_frame_asset_id;
+            push_edge("edge_lf_" + s.id, src, shot_nid, "last_frame");
+        }
+        for (const auto& r : s.refs) {
+            const std::string src = "node_asset_" + r.asset_id;
+            const std::string port = r.role.empty() ? "ref" : r.role;
+            push_edge("edge_" + port + "_" + s.id + "_" + r.asset_id, src, shot_nid, port);
+        }
+        if (i + 1 < proj.shots.size()) {
+            push_edge("edge_flow_" + s.id + "_" + proj.shots[i + 1].id,
+                      shot_nid,
+                      "node_shot_" + proj.shots[i + 1].id,
+                      "flow");
+        } else {
+            push_edge("edge_export_" + s.id, shot_nid, exp_id, "flow");
+        }
+    }
+
+    if (!proj.subtitles.empty()) {
+        push_edge("edge_sub_export", "node_subtitle_track", exp_id, "subtitle");
+    }
+
+    // Preserve user-authored custom edges whose endpoints still exist
+    for (const auto& prev_e : proj.canvas.edges) {
+        if (prev_e.id.rfind("edge_", 0) == 0) continue;
+        push_edge(prev_e.id, prev_e.from_node_id, prev_e.to_node_id, prev_e.port);
+    }
+
+    return out;
+}
+
+} // namespace
+
+void StudioModel::sync_canvas_from_project(bool force_layout) {
+    StudioCanvasGraph synced = build_synced_canvas_graph(project_, force_layout);
+    if (synced == project_.canvas) {
+        return;
+    }
+    push_undo_snapshot();
+    project_.canvas = std::move(synced);
+}
+
+bool StudioModel::mutate_canvas(
+    const nlohmann::json& ops,
+    std::optional<int64_t> expected_revision,
+    std::string* err_out) {
+    if (!ops.is_object()) {
+        if (err_out) *err_out = "mutate_canvas expects an object payload";
+        return false;
+    }
+    const int64_t current_rev = std::max<int64_t>(1, project_.canvas.revision);
+    if (expected_revision.has_value() && *expected_revision != current_rev) {
+        if (err_out) {
+            *err_out = "REVISION_CONFLICT: expected revision " + std::to_string(*expected_revision) +
+                       " but current canvas revision is " + std::to_string(current_rev);
+        }
+        return false;
+    }
+
+    push_undo_snapshot();
+    project_.canvas.revision = current_rev;
+
+    if (ops.contains("addNodes") && ops.at("addNodes").is_array()) {
+        for (const auto& item : ops.at("addNodes")) {
+            if (!item.is_object()) continue;
+            StudioCanvasNode n = canvas_node_from_json(item);
+            if (n.id.empty()) n.id = directcut::generate_uuid();
+            auto it = std::find_if(project_.canvas.nodes.begin(), project_.canvas.nodes.end(), [&](const StudioCanvasNode& ex) {
+                return ex.id == n.id;
+            });
+            if (it != project_.canvas.nodes.end()) {
+                *it = std::move(n);
+            } else {
+                project_.canvas.nodes.push_back(std::move(n));
+            }
+        }
+    }
+
+    if (ops.contains("updateNodes") && ops.at("updateNodes").is_array()) {
+        for (const auto& item : ops.at("updateNodes")) {
+            if (!item.is_object()) continue;
+            const std::string nid = item.value("id", "");
+            if (nid.empty()) continue;
+            for (auto& n : project_.canvas.nodes) {
+                if (n.id != nid) continue;
+                if (item.contains("label") && item.at("label").is_string()) n.label = item.at("label").get<std::string>();
+                if (item.contains("kind") && item.at("kind").is_string())   n.kind = item.at("kind").get<std::string>();
+                if (item.contains("x") && item.at("x").is_number())         n.x = item.at("x").get<double>();
+                if (item.contains("y") && item.at("y").is_number())         n.y = item.at("y").get<double>();
+                if (item.contains("width") && item.at("width").is_number()) n.width = item.at("width").get<double>();
+                if (item.contains("height") && item.at("height").is_number()) n.height = item.at("height").get<double>();
+                if (item.contains("data") && item.at("data").is_object())   n.data = item.at("data");
+                break;
+            }
+        }
+    }
+
+    if (ops.contains("deleteNodeIds") && ops.at("deleteNodeIds").is_array()) {
+        std::set<std::string> del_ids;
+        for (const auto& x : ops.at("deleteNodeIds")) {
+            if (x.is_string()) del_ids.insert(x.get<std::string>());
+        }
+        project_.canvas.nodes.erase(std::remove_if(project_.canvas.nodes.begin(), project_.canvas.nodes.end(), [&](const StudioCanvasNode& n) {
+            return del_ids.count(n.id) > 0;
+        }), project_.canvas.nodes.end());
+        project_.canvas.edges.erase(std::remove_if(project_.canvas.edges.begin(), project_.canvas.edges.end(), [&](const StudioCanvasEdge& e) {
+            return del_ids.count(e.from_node_id) > 0 || del_ids.count(e.to_node_id) > 0;
+        }), project_.canvas.edges.end());
+    }
+
+    auto find_node = [&](const std::string& nid) -> const StudioCanvasNode* {
+        for (const auto& n : project_.canvas.nodes) {
+            if (n.id == nid) return &n;
+        }
+        return nullptr;
+    };
+
+    if (ops.contains("connectEdges") && ops.at("connectEdges").is_array()) {
+        for (const auto& item : ops.at("connectEdges")) {
+            if (!item.is_object()) continue;
+            StudioCanvasEdge e = canvas_edge_from_json(item);
+            if (e.from_node_id.empty() || e.to_node_id.empty()) continue;
+            if (e.id.empty()) e.id = directcut::generate_uuid();
+            if (e.port.empty()) e.port = "flow";
+            const bool exists_dup = std::any_of(project_.canvas.edges.begin(), project_.canvas.edges.end(), [&](const StudioCanvasEdge& ex) {
+                return ex.id == e.id || (ex.from_node_id == e.from_node_id && ex.to_node_id == e.to_node_id && ex.port == e.port);
+            });
+            if (!exists_dup) {
+                project_.canvas.edges.push_back(e);
+            }
+            const auto* from_n = find_node(e.from_node_id);
+            const auto* to_n = find_node(e.to_node_id);
+            if (from_n && to_n && to_n->kind == "shot" && !from_n->ref_id.empty() && !to_n->ref_id.empty()) {
+                if (auto* shot = project_.find_shot_mut(to_n->ref_id)) {
+                    if (project_.find_asset(from_n->ref_id)) {
+                        if (e.port == "first_frame") {
+                            shot->first_frame_asset_id = from_n->ref_id;
+                        } else if (e.port == "last_frame") {
+                            shot->last_frame_asset_id = from_n->ref_id;
+                        } else {
+                            const std::string role = (e.port == "audio" || from_n->kind == "voice") ? "audio" : "ref";
+                            if (role == "audio") {
+                                shot->refs.erase(std::remove_if(shot->refs.begin(), shot->refs.end(), [](const ShotRefBinding& b) {
+                                    return b.role == "audio";
+                                }), shot->refs.end());
+                            }
+                            const bool has_ref = std::any_of(shot->refs.begin(), shot->refs.end(), [&](const ShotRefBinding& b) {
+                                return b.asset_id == from_n->ref_id && b.role == role;
+                            });
+                            if (!has_ref) {
+                                shot->refs.push_back({from_n->ref_id, role, "match", 1.0});
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (ops.contains("disconnectEdgeIds") && ops.at("disconnectEdgeIds").is_array()) {
+        std::set<std::string> del_eids;
+        for (const auto& x : ops.at("disconnectEdgeIds")) {
+            if (x.is_string()) del_eids.insert(x.get<std::string>());
+        }
+        project_.canvas.edges.erase(std::remove_if(project_.canvas.edges.begin(), project_.canvas.edges.end(), [&](const StudioCanvasEdge& e) {
+            return del_eids.count(e.id) > 0;
+        }), project_.canvas.edges.end());
+    }
+
+    if (ops.value("autoLayout", false)) {
+        project_.canvas = build_synced_canvas_graph(project_, true);
+    }
+
+    project_.canvas.revision = current_rev + 1;
+    project_.sanitize();
+    return true;
+}
+
+void StudioModel::set_subtitles(std::vector<StudioSubtitleCue> cues) {
+    push_undo_snapshot();
+    project_.subtitles = std::move(cues);
+    project_.sanitize();
+    project_.canvas = build_synced_canvas_graph(project_, false);
 }
 
 } // namespace directstudio

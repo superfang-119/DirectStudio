@@ -2,7 +2,7 @@
 // Copyright (c) 2026 方知微 (Fang Zhiwei) — DirectStudio
 // Author: 方知微 (@superfang119) | GPL-3.0-or-later OR Commercial
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -14,11 +14,17 @@ export const MCP_SERVER_NAME = 'directstudio'
 
 export const SUPPORTED_HOSTS = [
   { id: 'agy', label: 'Antigravity', key: 'mcpServers', format: 'json' },
+  { id: 'codex', label: 'Codex CLI (GPT-6.3 Astra)', key: 'mcp_servers', format: 'toml' },
   { id: 'claude', label: 'Claude Code', key: 'mcpServers', format: 'json' },
   { id: 'claude-desktop', label: 'Claude Desktop', key: 'mcpServers', format: 'json' },
-  { id: 'codex', label: 'Codex CLI', key: 'mcp_servers', format: 'toml' },
+  { id: 'dsh', label: 'DeepSeek Harness (DSH)', key: 'mcpServers', format: 'json' },
+  { id: 'workbuddy', label: 'WorkBuddy', key: 'mcpServers', format: 'json' },
   { id: 'cursor', label: 'Cursor', key: 'mcpServers', format: 'json' },
-  { id: 'opencode', label: 'OpenCode', key: 'mcp', format: 'json' }
+  { id: 'opencode', label: 'OpenCode', key: 'mcp', format: 'json' },
+  { id: 'gemini', label: 'Gemini CLI', key: 'mcpServers', format: 'json' },
+  { id: 'kimi', label: 'Kimi Code', key: 'mcpServers', format: 'json' },
+  { id: 'hermes', label: 'Hermes', key: 'mcpServers', format: 'json' },
+  { id: 'qwen', label: 'Qwen Code', key: 'mcpServers', format: 'json' }
 ]
 
 export function normalizeHost(raw = '') {
@@ -26,6 +32,11 @@ export function normalizeHost(raw = '') {
   if (k === 'antigravity') return 'agy'
   if (k === 'claude-code' || k === 'claudecode') return 'claude'
   if (k === 'claudedesktop' || k === 'claude_desktop') return 'claude-desktop'
+  if (k === 'deepseek' || k === 'deepseek-harness') return 'dsh'
+  if (k === 'kimi-code' || k === 'kimicode') return 'kimi'
+  if (k === 'qwen-code' || k === 'qwencode') return 'qwen'
+  if (k === 'gemini-cli') return 'gemini'
+  if (k === 'cursor-agent') return 'cursor'
   return k
 }
 
@@ -54,13 +65,76 @@ export function defaultHostConfigPath(host, homeDir = os.homedir(), appDataDir =
         : path.join(appDataDir, 'Claude', 'claude_desktop_config.json')
     case 'codex':
       return path.join(homeDir, '.codex', 'config.toml')
+    case 'dsh':
+      return path.join(homeDir, '.dsh', 'mcp.json')
+    case 'workbuddy':
+      return path.join(homeDir, '.workbuddy', 'mcp.json')
     case 'cursor':
       return path.join(homeDir, '.cursor', 'mcp.json')
     case 'opencode':
       return path.join(homeDir, '.config', 'opencode', 'opencode.json')
+    case 'gemini':
+      return path.join(homeDir, '.gemini', 'settings.json')
+    case 'kimi':
+      return path.join(homeDir, '.kimi', 'mcp.json')
+    case 'hermes':
+      return path.join(homeDir, '.hermes', 'config.json')
+    case 'qwen':
+      return path.join(homeDir, '.qwen', 'settings.json')
     default:
-      throw new Error(`Unsupported host "${host}". Supported: agy, claude, claude-desktop, codex, cursor, opencode`)
+      throw new Error(`Unsupported host "${host}". Supported: ${SUPPORTED_HOSTS.map((x) => x.id).join(', ')}`)
   }
+}
+
+export function defaultHostSkillsDir(host, homeDir = os.homedir()) {
+  const h = normalizeHost(host)
+  switch (h) {
+    case 'agy':
+      return path.join(homeDir, '.gemini', 'antigravity', 'skills')
+    case 'codex':
+      return path.join(homeDir, '.codex', 'skills')
+    case 'claude':
+    case 'claude-desktop':
+      return path.join(homeDir, '.claude', 'skills')
+    case 'dsh':
+      return path.join(homeDir, '.dsh', 'skills')
+    case 'workbuddy':
+      return path.join(homeDir, '.workbuddy', 'skills')
+    case 'cursor':
+      return path.join(homeDir, '.cursor', 'skills')
+    case 'opencode':
+      return path.join(homeDir, '.config', 'opencode', 'skills')
+    case 'gemini':
+      return path.join(homeDir, '.gemini', 'skills')
+    case 'kimi':
+      return path.join(homeDir, '.kimi', 'skills')
+    case 'hermes':
+      return path.join(homeDir, '.hermes', 'skills')
+    case 'qwen':
+      return path.join(homeDir, '.qwen', 'skills')
+    default:
+      return path.join(homeDir, '.agents', 'skills')
+  }
+}
+
+export function installDirectStudioSkills(host, opts = {}) {
+  const skillsSrcRoot = opts.skillsRoot || path.join(REPO_ROOT, 'skills')
+  const homeDir = opts.homeDir || os.homedir()
+  const destRoot = opts.skillsDest || defaultHostSkillsDir(host, homeDir)
+  const dryRun = Boolean(opts.dryRun)
+  const skillNames = ['directstudio-director', 'directstudio-short-drama']
+  const installed = []
+  for (const name of skillNames) {
+    const src = path.join(skillsSrcRoot, name)
+    if (!existsSync(src)) continue
+    const dst = path.join(destRoot, name)
+    if (!dryRun) {
+      mkdirSync(dst, { recursive: true })
+      cpSync(src, dst, { recursive: true, force: true })
+    }
+    installed.push(dst)
+  }
+  return { ok: true, host: normalizeHost(host), destRoot, installed }
 }
 
 export function buildDirectStudioEntry(host, transport = 'stdio', opts = {}) {
@@ -220,6 +294,11 @@ export function setupAgentHost(rawHost, opts = {}) {
     atomicWriteFile(configPath, updated)
   }
 
+  let skillsResult = null
+  if (!uninstall && opts.installSkills) {
+    skillsResult = installDirectStudioSkills(host, opts)
+  }
+
   return {
     ok: true,
     host,
@@ -228,6 +307,7 @@ export function setupAgentHost(rawHost, opts = {}) {
     transport: uninstall ? '' : transport,
     configPath,
     dryRun,
+    skillsInstalled: Boolean(skillsResult?.installed?.length),
     preview: updated
   }
 }
@@ -241,6 +321,7 @@ function parseCliArgs(argv) {
     configFile: '',
     auto: false,
     detect: false,
+    installSkills: false,
     dryRun: false,
     uninstall: false,
     json: false,
@@ -277,6 +358,9 @@ function parseCliArgs(argv) {
       case '--detect':
         out.detect = true
         break
+      case '--install-skills':
+        out.installSkills = true
+        break
       case '--dry-run':
         out.dryRun = true
         break
@@ -303,40 +387,48 @@ function isMainScript() {
 }
 
 if (isMainScript()) {
-  const opts = parseCliArgs(process.argv.slice(2))
-  if (opts.help) {
-    console.log([
-      'DirectStudio One-Click MCP Host Configurator',
-      'Usage: pnpm setup:mcp -- --host <agy|claude|claude-desktop|codex|cursor|opencode> [--transport stdio|http] [--dry-run] [--uninstall]',
-      '       pnpm setup:mcp -- --detect [--json]',
-      '       pnpm setup:mcp -- --auto [--transport stdio|http] [--dry-run]'
-    ].join('\n'))
+  const args = parseCliArgs(process.argv.slice(2))
+  if (args.help) {
+    console.log(`DirectStudio BYOA MCP Setup (12 Hosts)\n\nUsage:\n  node scripts/setup-mcp.mjs --host <${SUPPORTED_HOSTS.map((h) => h.id).join('|')}> [--transport stdio|http] [--install-skills] [--dry-run] [--uninstall]\n  node scripts/setup-mcp.mjs --detect [--json]\n  node scripts/setup-mcp.mjs --auto [--transport stdio|http] [--install-skills] [--dry-run]`)
     process.exit(0)
   }
 
-  if (opts.detect || (!opts.host && !opts.auto)) {
+  if (args.detect) {
     const hosts = detectAgentHosts()
-    if (opts.json) {
-      console.log(JSON.stringify({ ok: true, hosts }, null, 2))
+    if (args.json) {
+      console.log(JSON.stringify(hosts, null, 2))
     } else {
       for (const h of hosts) {
-        console.log(`[${h.configured ? `CONFIGURED:${h.transportMode}` : h.detected ? 'DETECTED' : 'NOT_FOUND'}] ${h.host} (${h.label}) -> ${h.configPath}`)
+        console.log(`${h.host.padEnd(15)} detected=${String(h.detected).padEnd(5)} configured=${String(h.configured).padEnd(5)} ${h.transportMode || '-'}  ${h.configPath}`)
       }
     }
     process.exit(0)
   }
 
-  if (opts.auto) {
-    const detected = detectAgentHosts().filter((h) => h.detected || h.configured)
-    const results = detected.map((h) => setupAgentHost(h.host, opts))
-    console.log(JSON.stringify({ ok: true, count: results.length, results }, null, 2))
+  if (args.auto) {
+    const detected = detectAgentHosts().filter((h) => h.detected)
+    const results = detected.map((h) => setupAgentHost(h.host, args))
+    if (args.json) {
+      console.log(JSON.stringify(results, null, 2))
+    } else if (results.length === 0) {
+      console.log('No local AI agent config directory detected.')
+    } else {
+      for (const r of results) {
+        console.log(`[${r.action}] ${r.label} (${r.transport}) -> ${r.configPath}`)
+      }
+    }
     process.exit(0)
   }
 
-  const res = setupAgentHost(opts.host, opts)
-  if (opts.json) {
+  if (!args.host) {
+    console.error(`Missing --host <${SUPPORTED_HOSTS.map((h) => h.id).join('|')}> (or --detect / --auto)`)
+    process.exit(1)
+  }
+
+  const res = setupAgentHost(args.host, args)
+  if (args.json) {
     console.log(JSON.stringify(res, null, 2))
   } else {
-    console.log(`[OK] ${res.action} DirectStudio MCP (${res.transport || 'removed'}) for ${res.label} -> ${res.configPath}`)
+    console.log(`[${res.action}] ${res.label} (${res.transport}) -> ${res.configPath}`)
   }
 }

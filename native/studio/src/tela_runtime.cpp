@@ -520,6 +520,7 @@ std::string resolve_tela_executable(const std::string& preferred) {
     }
     ec.clear();
     const char* defaults[] = {
+        R"(E:\ai\tela\v0.5.23\bin\tela.exe)",
         R"(E:\ai\tela\v0.5.21\bin\tela.exe)",
         R"(E:\ai\tela\bin\tela.exe)",
         R"(C:\tela\bin\tela.exe)"

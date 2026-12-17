@@ -59,6 +59,14 @@ public:
     bool set_active_take(const std::string& shot_id, const std::string& take_id);
     bool delete_take(const std::string& shot_id, const std::string& take_id);
 
+    // Infinite Canvas DAG & Subtitles
+    void sync_canvas_from_project(bool force_layout = false);
+    bool mutate_canvas(
+        const nlohmann::json& ops,
+        std::optional<int64_t> expected_revision,
+        std::string* err_out = nullptr);
+    void set_subtitles(std::vector<StudioSubtitleCue> cues);
+
 private:
     void push_undo_snapshot();
     std::string next_shot_code() const;

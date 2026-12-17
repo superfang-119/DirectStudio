@@ -4,16 +4,16 @@
 
 # DirectStudio
 
-**Open-source, local-first AI video production studio in native C++20 — 38-tool MCP control, 3-card asset library, Draft-to-1088p Tela orchestration, and lossless `.room` handoff to [DirectCut](https://github.com/superfang-119/DirectCut).**
+**Open-source, local-first AI video production studio in native C++20 — 44-tool BYOA Headless MCP, infinite canvas DAG, voiceover & lip-sync, 3-card assets, Draft-to-1088p Tela orchestration, and lossless `.room` handoff to [DirectCut](https://github.com/superfang-119/DirectCut).**
 
 [![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0-ff4a1c?style=for-the-badge&logo=github)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
 [![Windows x64](https://img.shields.io/badge/Download-Windows%20x64-0078d6?style=for-the-badge&logo=windows)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
-[![MCP Tools 38/38](https://img.shields.io/badge/MCP%20Tools-38%2F38%20(100%25)-10b981?style=for-the-badge)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
+[![MCP Tools 44/44](https://img.shields.io/badge/MCP%20Tools-44%2F44%20(100%25)-10b981?style=for-the-badge)](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)
 [![License GPLv3 OR Commercial](https://img.shields.io/badge/License-GPLv3%20%2F%20Commercial-3b82f6?style=for-the-badge)](LICENSE)
 
 [Download v1.0.0](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0) ·
 [Features](#-why-directstudio) ·
-[30s AI Agent Setup](#-30s-connect-your-ai-agent-3838-mcp) ·
+[30s Native BYOA Setup (44/44 MCP)](#-30s-connect-your-ai-agent-4444-mcp) ·
 [Build from Source](#-build-from-source-windows-x64) ·
 [DirectCut Companion](https://github.com/superfang-119/DirectCut) ·
 [简体中文](README.zh-CN.md)
@@ -32,7 +32,8 @@
 
 AI video workflows break when asset cards, prompt pitfall checks, VRAM scheduling, multi-take comparison, and NLE handoff live in scattered Python scripts. **DirectStudio** is the AI pre-production & generation companion to **[DirectCut](https://github.com/superfang-119/DirectCut)**, engineered in **C++20 + Node-API v8 + Electron 35 + React 19** so both creators and AI agents share the exact same live workspace.
 
-- 🤖 **38 / 38 Full-Software MCP (`Streamable HTTP :47921/mcp` + `--mcp` Stdio)**: Create projects, generate multi-model 3-card assets, bake RefMod weights, compile pitfall-safe prompts, render Draft/Refine takes, run FFmpeg QA, and hand off directly to DirectCut—all protected by atomic batch rollback and HTTP `403` DNS Rebinding defense.
+- 🤖 **Native BYOA Short-Drama Direction — 44 / 44 Headless MCP (`Streamable HTTP :47921/mcp` + `--mcp` Stdio) + 7 MCP Resources**: Let **GPT-6.3 Astra / Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, **WorkBuddy**, **OpenCode**, **Cursor**, **Gemini CLI**, or **Kimi Code** direct full short dramas natively—either externally via MCP or inside the desktop **🤖 BYOA Director Drawer**. Includes `build_drama_workflow`, optimistic-locked infinite canvas DAG (`get_canvas_graph` / `mutate_canvas_graph`), multimodal Base64 frame inspection (`includeImage: true`), local 48kHz voiceover (`synthesize_voiceover` routing IndexTTS 2.5 / VoxCPM2 / Windows SAPI), Tela `--audio` lip-sync (`apply_lip_sync`), SRT timeline management (`manage_subtitles`), and `-14 LUFS` BGM-mixed + burned-in subtitle MP4 delivery (`export_rough_cut`), protected by atomic batch rollback and HTTP `403` DNS Rebinding defense.
+- 🕸️ **Interactive Infinite Canvas Studio (`🕸 无限画布`)**: Drag-and-pan node graph visualizing Characters, Props, Scenes, 48kHz Voiceover WAVs, Shots, Subtitle Tracks, and Final Master outputs with bidirectional edge sync and `expectedRevision` optimistic locking.
 - 🎞️ **Four Complete AI Video Modes (T2VA · I2VA/FL2VA · Ref2VA · Motion2VA × Duration · Resolution · 6 Aspect Ratios)**: Switch seamlessly inside the Director Inspector between pure **Text-to-Video (`t2va`)**, **Image-to-Video (`i2va` / `fl2va` first/last-frame lock)**, **Reference-to-Video (`ref2va` multi-card `<Picture N>` + `<RefMod>` + `--ref-cache dna`)**, and **Motion-Reference-to-Video (`motion2va`)** with dual motion drivers (**OmniRef `0.25mp` video rhythm + audio sync** and **Fun ControlNet Union** with automatic FFmpeg Canny edge extraction), complete with **Duration presets (`2s / 3s / 5s / 8s / 10s / 15s` auto-snapped to H3 `17k+5` frames)**, **Resolution tiers (`480p / 544p / 768p / 1080p / Custom`)**, and **6 Aspect Ratios (`16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9`)**.
 - 🎨 **Dedicated AI Image Studio (Text-to-Image & Image Editing × Resolution Tiers × 8 Aspect Ratios)**: Switch between Video Production and a 3-column AI Image Darkroom natively supporting **[MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)** and **[Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy)** across `INT8` / `BF16` / `W4A8` / `NVFP4` weights, supporting both **Text-to-Image (`t2i`)** and **Instruction Editing (`--ref` / Ideogram `--snapback on`) + Brush Mask Inpainting (`--canvas` + `--mask` + `--denoise`)** with before/after split-wipe comparison, **720p / 1K / 1.5K / 2K / Custom** resolution tiers, **8 aspect ratios** (`1:1`, `16:9`, `9:16`, `3:4`, `4:3`, `2:3`, `3:2`, `21:9`), one-click upscaling, RefMod baking, and direct `I2VA` shot handoff.
 
@@ -74,12 +75,12 @@ DirectStudio automatically discovers standard Comfy-Org / Tela model files and i
 
 ### Option A: Download Standalone Binary
 1. Grab **`DirectStudio-1.0.0-win-x64-setup.exe`** (or the zero-install `-portable.exe`) from **[Releases v1.0.0](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)**.
-2. Ensure local **[Tela](https://github.com/sfumato-ai/tela)** (`v0.5.21+`) is available on `PATH` or set `DIRECTSTUDIO_TELA_EXE`.
+2. Ensure local **[Tela](https://github.com/sfumato-ai/tela)** (`v0.5.23+`) is available on `PATH` or set `DIRECTSTUDIO_TELA_EXE`.
 3. Launch **DirectStudio**—built-in FFmpeg 9.1 (GNU LGPL v3.0) and the `:47921/mcp` agent bridge start automatically.
 
-### Option B: 30s Connect Your AI Agent (`38/38` MCP)
+### Option B: 30s Connect Your AI Agent (`44/44` MCP · 12 BYOA Hosts)
 
-Connect **Claude Code**, **Codex**, **Cursor**, or **Antigravity** directly to your open desktop window via Streamable HTTP:
+Connect **Codex (GPT-6.3 Astra)**, **Claude Code**, **DeepSeek DSH**, **Antigravity**, **WorkBuddy**, **Cursor**, **OpenCode**, **Gemini CLI**, or **Kimi Code** directly to your open desktop window via Streamable HTTP (or launch them straight from the built-in **🤖 BYOA Director** drawer):
 
 ```json
 {
@@ -91,7 +92,7 @@ Connect **Claude Code**, **Codex**, **Cursor**, or **Antigravity** directly to y
 }
 ```
 
-Or run `pnpm setup:mcp -- --host claude` (supports `agy`, `claude`, `claude-desktop`, `codex`, `cursor`, `opencode`, and verifies tools + 5 MCP Resources with `pnpm mcp:check`), or configure headlessly over Stdio (`directstudio-cli.exe --mcp`):
+Or run `pnpm setup:mcp -- --host codex --install-skills` (supports all 12 hosts: `agy`, `codex`, `claude`, `claude-desktop`, `dsh`, `workbuddy`, `cursor`, `opencode`, `gemini`, `kimi`, `hermes`, `qwen`, installs portable `skills/directstudio-*` SOPs, and verifies `44 tools / 7 resources` with `pnpm mcp:check`), or configure headlessly over Stdio (`directstudio-cli.exe --mcp`):
 
 ```json
 {
@@ -138,16 +139,17 @@ pnpm dist:win
 
 | Gate | Command | Scope |
 |---|---|---|
-| C++20 Core & MCP Self-Test | `pnpm selftest` | `33/33` (`.dstudio` UTF-8 roundtrip, SHA-256/doctor cache & CUDA-graph compiler flags, fingerprint reuse & cascade invalidation, 5-dim preflight audit & `cutToNext` continuity compiler, 5 MCP Resources, 6 genre templates & `.dstudio.zip` portable bundle roundtrip, 4 video modes & Motion2VA compiler, video/image resolution×ratio matrices, RelayVSR/SeedVR2 bundle & specs, Kitty Graphics Protocol roundtrip, H3 lint/grid, `403` DNS guard, atomic rollback, live Tela doctor) |
-| Frontend Unit Tests & MCP Probe | `pnpm test:unit` & `pnpm mcp:check` | `8/8` unit tests (frame/32px alignment, video & image matrices, duration-to-frame sync, CFG=1.0 negative detector, 6-dim director preset hygiene, JSON/TOML `setup-mcp` configurator) + live Stdio `38 tools / 5 resources` check |
-| Full MCP + Tela E2E | `pnpm test:mcp` | `38/38` tool coverage (`100%`, zero missing) + Stdio parity |
-| CDP Click-Level UI E2E | `pnpm test:ui` | `16/16` real clicks, 4 video modes + Motion2VA UI, Image Studio + Upscale Studio (RelayVSR & SeedVR2), 6-dim presets, `cutToNext` continuity, 5-dim audit modal, 6 genre templates, Kitty preview modal, pixel variance, 8x concurrent MCP stress, DirectCut `.room` roundtrip, 0 JS errors |
+| C++20 Core & MCP Self-Test | `pnpm selftest` | `36/36` (infinite canvas DAG & optimistic lock, `build_drama_workflow` & SRT roundtrip, 48kHz voiceover / lip-sync dry-run / Base64 multimodal frame / burned-subtitle rough cut, `.dstudio` UTF-8 roundtrip, SHA-256/doctor cache & CUDA-graph compiler flags, fingerprint reuse, 5-dim preflight audit & continuity compiler, 7 MCP Resources, 6 genre templates & `.dstudio.zip`, 4 video modes & Motion2VA, RelayVSR/SeedVR2 specs, Kitty preview, H3 lint/grid, `403` guard, live Tela doctor) |
+| Frontend Unit Tests & MCP Probe | `pnpm test:unit` & `pnpm mcp:check` | `8/8` unit tests (including 12-host BYOA `setup-mcp` + skill installer, frame/32px alignment, video & image matrices, CFG=1.0 detector, 6-dim presets) + live Stdio `44 tools / 7 resources` check |
+| Full MCP + Tela E2E | `pnpm test:mcp` | `44/44` tool coverage (`100%`, zero missing) + multimodal image block + voiceover/lip-sync/SRT rough cut + Stdio parity |
+| CDP Click-Level UI E2E | `pnpm test:ui` | `17/17` real clicks (including Infinite Canvas DAG + BYOA Director drawer with local agent discovery, 4 video modes + Motion2VA, Image Studio + Upscale Studio, presets, continuity, audit modal, 6 templates, Kitty preview, 8x MCP stress, DirectCut `.room` roundtrip, 0 JS errors) |
 
 - `native/core/` — Shared lossless `.room` / `.dcut` serialization & verification (`directcut_core_lib`)
-- `native/studio/` — C++20 project state machine, H3/Tela prompt compiler, `TelaRuntime` (`WinHTTP` + `JobObject`), DirectCut bridge
-- `native/studio_mcp/` — 38-tool MCP schema, execution, FFmpeg QA & HTTP/Stdio servers
+- `native/studio/` — C++20 project state machine, infinite canvas DAG & subtitle model, H3/Tela prompt compiler, `TelaRuntime` (`WinHTTP` + `JobObject`), DirectCut bridge
+- `native/studio_mcp/` — 44-tool MCP schema, BYOA drama/voiceover/lip-sync/subtitle engine, FFmpeg QA & HTTP/Stdio servers
 - `native/studio_cli/` & `native/studio_addon/` — Headless CLI (`directstudio-cli.exe`) & Node-API v8 Electron addon (`directstudio_core.node`)
-- `apps/studio/` — Electron 35 + React 19 + Vite 6 desktop workbench
+- `skills/` — Portable BYOA director skills (`directstudio-director`, `directstudio-short-drama`) for 12 coding agent hosts
+- `apps/studio/` — Electron 35 + React 19 + Vite 6 desktop workbench (including native BYOA CLI runner & SVG Infinite Canvas)
 - `docs/` — Classified specs, architecture design, roadmaps, and empirical test reports (see [docs/INDEX.md](docs/INDEX.md))
 
 ---

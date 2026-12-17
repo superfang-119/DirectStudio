@@ -234,6 +234,22 @@ void StudioProject::sanitize() {
             s.active_take_id.reset();
         }
     }
+    canvas.revision = std::max<int64_t>(1, canvas.revision);
+    for (auto& n : canvas.nodes) {
+        if (n.id.empty()) n.id = directcut::generate_uuid();
+        n.width = std::max(120.0, n.width);
+        n.height = std::max(64.0, n.height);
+        if (!n.data.is_object()) n.data = nlohmann::json::object();
+    }
+    for (auto& e : canvas.edges) {
+        if (e.id.empty()) e.id = directcut::generate_uuid();
+        if (e.port.empty()) e.port = "flow";
+    }
+    for (auto& c : subtitles) {
+        if (c.id.empty()) c.id = directcut::generate_uuid();
+        if (c.start_sec < 0.0) c.start_sec = 0.0;
+        if (c.end_sec < c.start_sec) c.end_sec = c.start_sec;
+    }
 }
 
 void StudioProject::stamp_relative_paths(const std::string& project_dir) {
@@ -378,6 +394,8 @@ nlohmann::json to_json(const StudioShot& s) {
     j["preferredTier"] = to_string(s.preferred_tier);
     j["prompt"] = s.prompt;
     j["audioPrompt"] = s.audio_prompt;
+    if (!s.speaker.empty()) j["speaker"] = s.speaker;
+    if (!s.dialogue.empty()) j["dialogue"] = s.dialogue;
     j["width"] = s.width;
     j["height"] = s.height;
     j["videoResolution"] = s.video_resolution;
@@ -443,6 +461,8 @@ StudioShot shot_from_json(const nlohmann::json& j) {
     }
     read_opt(j, "prompt", s.prompt);
     read_opt(j, "audioPrompt", s.audio_prompt);
+    read_opt(j, "speaker", s.speaker);
+    read_opt(j, "dialogue", s.dialogue);
     read_opt(j, "width", s.width);
     read_opt(j, "height", s.height);
     read_opt(j, "videoResolution", s.video_resolution);
@@ -566,6 +586,98 @@ TelaConfig tela_config_from_json(const nlohmann::json& j) {
     return c;
 }
 
+nlohmann::json to_json(const StudioCanvasNode& n) {
+    return {
+        {"id", n.id},
+        {"kind", n.kind},
+        {"refId", n.ref_id},
+        {"label", n.label},
+        {"x", n.x},
+        {"y", n.y},
+        {"width", n.width},
+        {"height", n.height},
+        {"data", n.data.is_object() ? n.data : nlohmann::json::object()}
+    };
+}
+
+StudioCanvasNode canvas_node_from_json(const nlohmann::json& j) {
+    StudioCanvasNode n;
+    read_opt(j, "id", n.id);
+    read_opt(j, "kind", n.kind);
+    read_opt(j, "refId", n.ref_id);
+    read_opt(j, "label", n.label);
+    read_opt(j, "x", n.x);
+    read_opt(j, "y", n.y);
+    read_opt(j, "width", n.width);
+    read_opt(j, "height", n.height);
+    if (j.contains("data") && j.at("data").is_object()) n.data = j.at("data");
+    return n;
+}
+
+nlohmann::json to_json(const StudioCanvasEdge& e) {
+    return {
+        {"id", e.id},
+        {"fromNodeId", e.from_node_id},
+        {"toNodeId", e.to_node_id},
+        {"port", e.port}
+    };
+}
+
+StudioCanvasEdge canvas_edge_from_json(const nlohmann::json& j) {
+    StudioCanvasEdge e;
+    read_opt(j, "id", e.id);
+    read_opt(j, "fromNodeId", e.from_node_id);
+    read_opt(j, "toNodeId", e.to_node_id);
+    read_opt(j, "port", e.port);
+    return e;
+}
+
+nlohmann::json to_json(const StudioCanvasGraph& g) {
+    nlohmann::json nodes = nlohmann::json::array();
+    for (const auto& n : g.nodes) nodes.push_back(to_json(n));
+    nlohmann::json edges = nlohmann::json::array();
+    for (const auto& e : g.edges) edges.push_back(to_json(e));
+    return {
+        {"revision", g.revision},
+        {"nodes", std::move(nodes)},
+        {"edges", std::move(edges)}
+    };
+}
+
+StudioCanvasGraph canvas_graph_from_json(const nlohmann::json& j) {
+    StudioCanvasGraph g;
+    read_opt(j, "revision", g.revision);
+    if (j.contains("nodes") && j.at("nodes").is_array()) {
+        for (const auto& n : j.at("nodes")) g.nodes.push_back(canvas_node_from_json(n));
+    }
+    if (j.contains("edges") && j.at("edges").is_array()) {
+        for (const auto& e : j.at("edges")) g.edges.push_back(canvas_edge_from_json(e));
+    }
+    return g;
+}
+
+nlohmann::json to_json(const StudioSubtitleCue& c) {
+    return {
+        {"id", c.id},
+        {"shotId", c.shot_id},
+        {"speaker", c.speaker},
+        {"text", c.text},
+        {"startSec", c.start_sec},
+        {"endSec", c.end_sec}
+    };
+}
+
+StudioSubtitleCue subtitle_cue_from_json(const nlohmann::json& j) {
+    StudioSubtitleCue c;
+    read_opt(j, "id", c.id);
+    read_opt(j, "shotId", c.shot_id);
+    read_opt(j, "speaker", c.speaker);
+    read_opt(j, "text", c.text);
+    read_opt(j, "startSec", c.start_sec);
+    read_opt(j, "endSec", c.end_sec);
+    return c;
+}
+
 nlohmann::json to_json(const StudioProject& p) {
     nlohmann::json j = p.extra_fields.is_object() ? p.extra_fields : nlohmann::json::object();
     j["version"] = p.version;
@@ -579,6 +691,9 @@ nlohmann::json to_json(const StudioProject& p) {
     for (const auto& a : p.assets) j["assets"].push_back(to_json(a));
     j["shots"] = nlohmann::json::array();
     for (const auto& s : p.shots) j["shots"].push_back(to_json(s));
+    j["canvas"] = to_json(p.canvas);
+    j["subtitles"] = nlohmann::json::array();
+    for (const auto& c : p.subtitles) j["subtitles"].push_back(to_json(c));
     return j;
 }
 
@@ -598,6 +713,12 @@ StudioProject project_from_json(const nlohmann::json& j) {
     }
     if (j.contains("shots") && j.at("shots").is_array()) {
         for (const auto& s : j.at("shots")) p.shots.push_back(shot_from_json(s));
+    }
+    if (j.contains("canvas") && j.at("canvas").is_object()) {
+        p.canvas = canvas_graph_from_json(j.at("canvas"));
+    }
+    if (j.contains("subtitles") && j.at("subtitles").is_array()) {
+        for (const auto& c : j.at("subtitles")) p.subtitles.push_back(subtitle_cue_from_json(c));
     }
     p.sanitize();
     return p;

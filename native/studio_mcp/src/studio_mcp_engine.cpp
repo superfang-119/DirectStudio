@@ -55,6 +55,26 @@ nlohmann::json StudioMcpEngine::tool_ok(const nlohmann::json& payload) {
     };
 }
 
+nlohmann::json StudioMcpEngine::tool_ok_with_image(
+    const nlohmann::json& payload,
+    const std::string& base64_data,
+    const std::string& mime_type) {
+    nlohmann::json content = nlohmann::json::array({
+        {{"type", "text"}, {"text", payload.dump(2)}}
+    });
+    if (!base64_data.empty()) {
+        content.push_back({
+            {"type", "image"},
+            {"data", base64_data},
+            {"mimeType", mime_type}
+        });
+    }
+    return {
+        {"content", std::move(content)},
+        {"isError", false}
+    };
+}
+
 nlohmann::json StudioMcpEngine::tool_error(const std::string& message) {
     return {
         {"content", nlohmann::json::array({
@@ -225,6 +245,9 @@ nlohmann::json StudioMcpEngine::call_tool(const std::string& name, const nlohman
     if (name.empty()) return tool_error("Tool name cannot be empty");
     try {
         if (auto out = dispatch_core_tool(name, args); out.has_value()) {
+            return *out;
+        }
+        if (auto out = dispatch_byoa_tool(name, args); out.has_value()) {
             return *out;
         }
         if (auto out = dispatch_render_qa_tool(name, args); out.has_value()) {
@@ -474,6 +497,11 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_core_tool(const std::str
             else return tool_error("Invalid preferredTier: " + args.at("preferredTier").get<std::string>());
         }
         s.prompt = args.value("prompt", "");
+        s.speaker = args.value("speaker", "");
+        s.dialogue = args.value("dialogue", "");
+        if (args.contains("audioPrompt") && args.at("audioPrompt").is_string()) {
+            s.audio_prompt = args.at("audioPrompt").get<std::string>();
+        }
         if (args.contains("fps") && args.at("fps").is_number()) s.fps = args.at("fps").get<double>();
         if (args.contains("resolution") && args.at("resolution").is_string()) {
             s.video_resolution = args.at("resolution").get<std::string>();

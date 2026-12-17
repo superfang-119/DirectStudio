@@ -84,7 +84,7 @@ export class StudioBridge {
 
   getMcpStatus(): McpStatus {
     if (!this.addon) {
-      return { running: false, port: 0, url: '', toolCount: 38 }
+      return { running: false, port: 0, url: '', toolCount: 44 }
     }
     return this.addon.getMcpStatus()
   }

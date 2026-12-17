@@ -110,7 +110,7 @@ Napi::Value StartMcpServer(const Napi::CallbackInfo& info) {
     out.Set("running", Napi::Boolean::New(env, st.server->is_running()));
     out.Set("port", Napi::Number::New(env, bound));
     out.Set("url", Napi::String::New(env, bound > 0 ? ("http://127.0.0.1:" + std::to_string(bound) + "/mcp") : ""));
-    out.Set("toolCount", Napi::Number::New(env, 38));
+    out.Set("toolCount", Napi::Number::New(env, 44));
     return out;
 }
 
@@ -134,7 +134,7 @@ Napi::Value GetMcpStatus(const Napi::CallbackInfo& info) {
     out.Set("running", Napi::Boolean::New(env, running));
     out.Set("port", Napi::Number::New(env, port));
     out.Set("url", Napi::String::New(env, (running && port > 0) ? ("http://127.0.0.1:" + std::to_string(port) + "/mcp") : ""));
-    out.Set("toolCount", Napi::Number::New(env, 38));
+    out.Set("toolCount", Napi::Number::New(env, 44));
     return out;
 }
 

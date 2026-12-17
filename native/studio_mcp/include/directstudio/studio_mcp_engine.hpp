@@ -33,6 +33,10 @@ public:
     static nlohmann::json all_resource_descriptors();
     nlohmann::json read_resource(const std::string& uri) const;
     static nlohmann::json tool_ok(const nlohmann::json& payload);
+    static nlohmann::json tool_ok_with_image(
+        const nlohmann::json& payload,
+        const std::string& base64_data,
+        const std::string& mime_type = "image/png");
     static nlohmann::json tool_error(const std::string& message);
 
     void set_workspace_dir(const std::string& dir);
@@ -59,6 +63,8 @@ private:
     std::optional<nlohmann::json> dispatch_core_tool(const std::string& name, const nlohmann::json& args);
     // Tela runtime / render / upscale / ffmpeg QA / DirectCut bridge handlers
     std::optional<nlohmann::json> dispatch_render_qa_tool(const std::string& name, const nlohmann::json& args);
+    // BYOA infinite canvas / drama workflow / voiceover / lip-sync / subtitles handlers
+    std::optional<nlohmann::json> dispatch_byoa_tool(const std::string& name, const nlohmann::json& args);
 
     mutable std::mutex mu_;
     StudioModel model_;

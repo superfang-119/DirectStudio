@@ -39,14 +39,16 @@ nlohmann::json prop_arr(const char* desc, nlohmann::json items = {{"type", "stri
 
 const std::string& StudioMcpEngine::instructions() {
     static const std::string kInst =
-        "DirectStudio MCP (38 tools + 5 resources): C++20 local AI video production studio powered by Tela "
-        "(Ideogram 4.6 dev, MiniMax H3, LatentUpscaler, RelayVSR 2x/4x, SeedVR2 3B/7B/7B Sharp, RefMod) and DirectCut (.room/.dcut).\n"
+        "DirectStudio MCP (44 tools + 7 resources): C++20 local AI video & short-drama production studio powered by Tela "
+        "(Ideogram 4.6 dev, MiniMax H3, LatentUpscaler, RelayVSR 2x/4x, SeedVR2 3B/7B/7B Sharp, RefMod), IndexTTS 2.5 / VoxCPM2 / SAPI TTS, "
+        "infinite canvas DAG, and DirectCut (.room/.dcut).\n"
         "Resources (resources/list & resources/read): directstudio://skills/director, directstudio://skills/short-drama, "
-        "directstudio://skills/motion2va, directstudio://skills/upscaler, directstudio://project/current/state.\n"
-        "Workflow: 1) new_studio_project (or templateId) -> 2) generate_asset_image / import_asset / bake_refmod (Character/Prop/Scene 3-cards) -> "
-        "3) add_shot + bind_shot_refs + lint_h3_prompt (supports scope='project' 5-dim preflight audit) -> 4) render_shot_draft (or fingerprint-aware batch_render_shots) -> "
-        "5) refine_shot (balanced_latent_up 1088p default or refine_7b) -> 6) get_shot_contact_sheet (mode='continuity_strip' for cross-shot review) / compare_takes / verify_media_qa -> "
-        "7) export_to_directcut (.room) + open_in_directcut.";
+        "directstudio://skills/drama-byoa, directstudio://skills/motion2va, directstudio://skills/upscaler, "
+        "directstudio://project/current/state, directstudio://project/current/canvas.\n"
+        "BYOA Short-Drama Workflow: 1) build_drama_workflow (or new_studio_project) -> 2) generate_asset_image (Character/Prop/Scene 3-cards) -> "
+        "3) synthesize_voiceover + apply_lip_sync (48kHz audio + Tela --audio lip-sync) -> 4) render_shot_draft / batch_render_shots / refine_shot -> "
+        "5) inspect_asset_frame(includeImage=true) / get_shot_contact_sheet(includeImage=true) multimodal review -> "
+        "6) manage_subtitles (auto_from_shots / export_srt) -> 7) export_rough_cut(burnSubtitles=true) or export_to_directcut (.room).";
     return kInst;
 }
 
@@ -80,6 +82,18 @@ nlohmann::json StudioMcpEngine::all_resource_descriptors() {
             {"uri", "directstudio://project/current/state"},
             {"name", "当前工程实时状态与发射前巡检摘要"},
             {"description", "Live JSON snapshot of current assets, storyboard shots, continuity bindings, and 5-dimension Pre-Flight Audit report."},
+            {"mimeType", "application/json"}
+        },
+        {
+            {"uri", "directstudio://skills/drama-byoa"},
+            {"name", "DirectStudio BYOA 编程 Agent 执导短剧 SOP"},
+            {"description", "End-to-end headless SOP for coding agents (GPT-6.3 Astra, Codex, Claude Code, DeepSeek DSH, Antigravity, WorkBuddy) directing short dramas."},
+            {"mimeType", "text/markdown"}
+        },
+        {
+            {"uri", "directstudio://project/current/canvas"},
+            {"name", "当前无限画布 DAG 与字幕轨实时快照"},
+            {"description", "Live JSON snapshot of project.canvas (revision, nodes, edges) and project.subtitles."},
             {"mimeType", "application/json"}
         }
     });
@@ -169,6 +183,45 @@ nlohmann::json StudioMcpEngine::read_resource(const std::string& uri) const {
             {"shotCount", proj.shots.size()},
             {"shots", shots},
             {"audit", to_json(rep)}
+        };
+        return {
+            {"uri", uri},
+            {"mimeType", "application/json"},
+            {"text", doc.dump(2)}
+        };
+    }
+    if (uri == "directstudio://skills/drama-byoa") {
+        return {
+            {"uri", uri},
+            {"mimeType", "text/markdown"},
+            {"text",
+             "# DirectStudio Native BYOA Short-Drama Director SOP\n\n"
+             "Designed for headless coding agents (**GPT-6.3 Astra / Codex**, **Claude Code**, **DeepSeek DSH**, **Antigravity**, **WorkBuddy**, **OpenCode**, **Cursor**):\n\n"
+             "1. **One-Shot DAG Setup**: Call `build_drama_workflow` to atomically initialize 3-card assets, storyboard shots (with `speaker` & `dialogue`), infinite canvas layout, and initial subtitles.\n"
+             "2. **3-Card Painting & Editing**: Render character/prop/scene stills via `generate_asset_image` (`ideogram_4_6` or `h3_image`), then inspect with `inspect_asset_frame({assetId, includeImage: true})`.\n"
+             "3. **Voiceover & Lip-Sync**: Call `synthesize_voiceover` (auto-routes IndexTTS 2.5 / VoxCPM2 / local 48kHz SAPI) followed by `apply_lip_sync` (`17k+5` frame alignment + Tela `--audio <wav>`).\n"
+             "4. **Canvas Orchestration**: Use `get_canvas_graph` and `mutate_canvas_graph` with `expectedRevision` optimistic locking.\n"
+             "5. **Multimodal QA & Subtitled Delivery**: Inspect frames via `inspect_asset_frame(includeImage=true)` or `get_shot_contact_sheet(includeImage=true)`, calibrate timing with `manage_subtitles(action='auto_from_shots')`, and export via `export_rough_cut(burnSubtitles=true, embedSubtitles=true)` or `export_to_directcut`.\n"}
+        };
+    }
+    if (uri == "directstudio://project/current/canvas") {
+        StudioProject proj;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            proj = model_.project();
+        }
+        StudioModel ro_model(std::move(proj));
+        ro_model.sync_canvas_from_project(false);
+        const auto& rp = ro_model.project();
+        nlohmann::json subs = nlohmann::json::array();
+        for (const auto& c : rp.subtitles) subs.push_back(to_json(c));
+        const nlohmann::json doc = {
+            {"projectId", rp.id},
+            {"name", rp.name},
+            {"canvas", to_json(rp.canvas)},
+            {"subtitles", std::move(subs)},
+            {"shotCount", rp.shots.size()},
+            {"assetCount", rp.assets.size()}
         };
         return {
             {"uri", uri},
@@ -325,7 +378,9 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"kittyPreview", prop_bool("Encode frame as inline Kitty Graphics Protocol sequence (ESC_G...)")},
             {"kittyCols", prop_int("Optional terminal column width for Kitty sequence")},
             {"kittyRows", prop_int("Optional terminal row height for Kitty sequence")},
-            {"kittyScale", prop_num("Optional scale factor (0.5..4.0) for Kitty sequence")}
+            {"kittyScale", prop_num("Optional scale factor (0.5..4.0) for Kitty sequence")},
+            {"includeImage", prop_bool("Attach base64 PNG image content block for multimodal agent vision inspection (default false)")},
+            {"maxImageWidth", prop_int("Optional max width in pixels when includeImage=true (default 1024)")}
         }));
 
     // === 3. Storyboard & Multi-Take Orchestration (8) ===
@@ -342,6 +397,9 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"mode", {{"type", "string"}, {"enum", {"image", "t2va", "i2va", "fl2va", "ref2va", "motion2va", "upscale_only"}}, {"description", "Generation mode (t2va | i2va | fl2va | ref2va | motion2va | image | upscale_only)"}}},
             {"preferredTier", {{"type", "string"}, {"enum", {"draft", "balanced_latent_up", "native_1080p", "refine_7b"}}, {"description", "Target quality tier"}}},
             {"prompt", prop_str("Visual/audio prompt")},
+            {"audioPrompt", prop_str("Optional audio / foley cue notes")},
+            {"speaker", prop_str("Optional speaking character name for subtitles & TTS")},
+            {"dialogue", prop_str("Optional spoken dialogue line for voiceover & subtitles")},
             {"width", prop_int("Target width")},
             {"height", prop_int("Target height")},
             {"resolution", {{"type", "string"}, {"enum", {"480p", "544p", "768p", "1080p", "custom"}}, {"description", "Video resolution tier preset combined with aspectRatio when width/height omitted"}}},
@@ -530,7 +588,9 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"path", prop_str("Direct video path (optional if shotId given)")},
             {"cols", prop_int("Grid columns, default 3")},
             {"rows", prop_int("Grid rows, default 2")},
-            {"outPath", prop_str("Optional output PNG path")}
+            {"outPath", prop_str("Optional output PNG path")},
+            {"includeImage", prop_bool("Attach base64 PNG image content block for multimodal agent inspection (default false)")},
+            {"maxImageWidth", prop_int("Optional max width when includeImage=true (default 1280)")}
         }));
 
     list.push_back(make_tool(
@@ -547,11 +607,20 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
 
     list.push_back(make_tool(
         "export_rough_cut",
-        "Assemble all storyboard shots into a single zero-drift 48kHz MP4 rough cut via FFmpeg concat filter.",
+        "Assemble all storyboard shots into a zero-drift 48kHz MP4 rough cut with optional BGM mixing, -14 LUFS loudness normalization, and SRT sidecar/soft/burned-in subtitles.",
         {
             {"outPath", prop_str("Destination MP4 path")},
             {"width", prop_int("Target width (default project targetWidth)")},
-            {"height", prop_int("Target height (default project targetHeight)")}
+            {"height", prop_int("Target height (default project targetHeight)")},
+            {"bgmPath", prop_str("Optional background music audio path to loop & mix under dialogue")},
+            {"bgmVolume", prop_num("BGM gain multiplier (default 0.18)")},
+            {"normalizeLoudness", prop_bool("Apply EBU R128 -14 LUFS normalization (default true)")},
+            {"burnSubtitles", prop_bool("Burn SRT subtitles onto video frames via FFmpeg libass (default false)")},
+            {"embedSubtitles", prop_bool("Mux SRT as mov_text subtitle track + write sidecar .srt when subtitles exist (default true)")},
+            {"srtPath", prop_str("Optional explicit SRT subtitle file path")},
+            {"subtitles", prop_arr("Optional inline subtitle cues [{shotId, speaker, text, startSec, endSec}]", prop_obj("Subtitle cue"))},
+            {"subtitleFont", prop_str("Subtitle font name when burning subtitles (default Microsoft YaHei)")},
+            {"subtitleFontSize", prop_int("Subtitle font size when burning subtitles")}
         }));
 
     list.push_back(make_tool(
@@ -609,6 +678,90 @@ nlohmann::json StudioMcpEngine::all_tool_schemas() {
             {"previewProto", {{"type", "string"}, {"enum", {"kitty", "auto", "off"}}, {"description", "Tela TELA_PREVIEW_PROTO protocol"}}},
             {"previewScale", prop_num("Tela --preview-scale factor (0.5..4.0)")}
         }));
+
+    // === 7. Native BYOA Infinite Canvas, Drama Workflow, Voiceover, Lip-Sync & Subtitles (6) ===
+    list.push_back(make_tool(
+        "get_canvas_graph",
+        "Return the infinite canvas DAG snapshot (revision, nodes, edges) synchronized with project assets, shots, and subtitles.",
+        {
+            {"autoSync", prop_bool("Synchronize missing project assets/shots into canvas nodes & edges (default true)")},
+            {"autoLayout", prop_bool("Recompute clean column coordinates for all canvas nodes (default false)")}
+        }));
+
+    list.push_back(make_tool(
+        "mutate_canvas_graph",
+        "Mutate infinite canvas nodes/edges with expectedRevision optimistic locking and bidirectional asset->shot reference sync.",
+        {
+            {"expectedRevision", prop_int("Optional optimistic lock revision; rejects with REVISION_CONFLICT if stale")},
+            {"addNodes", prop_arr("Nodes to upsert [{id?, kind, refId?, label, x?, y?, width?, height?, data?}]", prop_obj("Canvas node"))},
+            {"updateNodes", prop_arr("Nodes to patch [{id, label?, kind?, x?, y?, width?, height?, data?}]", prop_obj("Node patch"))},
+            {"deleteNodeIds", prop_arr("Node IDs to delete")},
+            {"connectEdges", prop_arr("Edges to connect [{id?, fromNodeId, toNodeId, port?}]", prop_obj("Canvas edge"))},
+            {"disconnectEdgeIds", prop_arr("Edge IDs to remove")},
+            {"autoLayout", prop_bool("Re-layout nodes cleanly after applying mutations")}
+        }));
+
+    list.push_back(make_tool(
+        "build_drama_workflow",
+        "Atomically build an entire short-drama workflow (3-card characters/props/scenes, storyboard shots with dialogue, infinite canvas DAG, and subtitle track) in one Undo transaction.",
+        {
+            {"projectName", prop_str("Optional project title")},
+            {"aspectRatio", {{"type", "string"}, {"enum", {"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}}, {"description", "Default aspect ratio for generated shots"}}},
+            {"resolution", {{"type", "string"}, {"enum", {"480p", "544p", "768p", "1080p"}}, {"description", "Default resolution tier for shots"}}},
+            {"fps", prop_num("Project & shot FPS (default 24)")},
+            {"resetProject", prop_bool("Reset current project before building workflow (default false)")},
+            {"characters", prop_arr("Character 3-cards [{name, prompt, filePath?, tags?}]", prop_obj("Character spec"))},
+            {"props", prop_arr("Prop 3-cards [{name, prompt, filePath?, tags?}]", prop_obj("Prop spec"))},
+            {"scenes", prop_arr("Scene 3-cards [{name, prompt, filePath?, tags?}]", prop_obj("Scene spec"))},
+            {"shots", prop_arr("Ordered storyboard shots [{code?, title, sceneTag?, mode?, durationSec?, speaker?, dialogue?, prompt, audioPrompt?, refNames?, firstFrameName?, lastFrameName?, cutToNext?}]", prop_obj("Shot spec"))},
+            {"autoGenerateSubtitles", prop_bool("Automatically populate project.subtitles from shot dialogues (default true)")}
+        },
+        {"shots"}));
+
+    list.push_back(make_tool(
+        "synthesize_voiceover",
+        "Synthesize 48kHz voiceover WAV (auto-routing IndexTTS 2.5, VoxCPM2, or local Windows SAPI), register as Audio asset, and optionally bind to a shot.",
+        {
+            {"text", prop_str("Spoken dialogue / subtitle display text")},
+            {"ttsText", prop_str("Optional phonetic / pronunciation override text for TTS")},
+            {"speaker", prop_str("Speaker / character label")},
+            {"engine", {{"type", "string"}, {"enum", {"auto", "indextts", "voxcpm2", "sapi"}}, {"description", "TTS backend (default auto)"}}},
+            {"speakerAudioPath", prop_str("Reference speaker WAV for voice cloning (IndexTTS 2.5 / VoxCPM2)")},
+            {"voiceDescription", prop_str("Voice timbre description prompt for VoxCPM2 Voice Design")},
+            {"speed", prop_num("Speech rate multiplier 0.5..2.0 (default 1.0)")},
+            {"lang", prop_str("Language code (default zh)")},
+            {"shotId", prop_str("Optional shot ID to attach this audio track & dialogue")},
+            {"bindToShot", prop_bool("Bind generated audio asset to shotId audio slot (default true)")},
+            {"updateSubtitle", prop_bool("Write speaker & dialogue onto shotId (default true)")},
+            {"outPath", prop_str("Optional explicit output 48kHz WAV path")}
+        },
+        {"text"}));
+
+    list.push_back(make_tool(
+        "apply_lip_sync",
+        "Align a shot's frame grid (17k+5) to its voiceover audio duration and execute audio-driven Tela H3 lip-sync rendering (or dryRun preview).",
+        {
+            {"shotId", prop_str("Target storyboard shot ID")},
+            {"audioAssetId", prop_str("Optional Audio asset ID (uses shot's bound audio if omitted)")},
+            {"audioPath", prop_str("Optional local WAV/MP3/M4A path to import & bind")},
+            {"tier", {{"type", "string"}, {"enum", {"draft", "balanced_latent_up", "native_1080p", "refine_7b"}}, {"description", "Render quality tier (default draft)"}}},
+            {"alignFramesToAudio", prop_bool("Automatically snap shot frames to audio duration on H3 17k+5 grid (default true)")},
+            {"async", prop_bool("Enqueue asynchronously when dryRun=false (default false)")},
+            {"dryRun", prop_bool("Compute aligned frames & Tela --audio command preview without invoking GPU render (default false)")},
+            {"outPath", prop_str("Optional explicit output MP4 path")}
+        },
+        {"shotId"}));
+
+    list.push_back(make_tool(
+        "manage_subtitles",
+        "List, set, auto-generate from shot dialogues/takes, import, export, or clear UTF-8 SRT subtitle cues.",
+        {
+            {"action", {{"type", "string"}, {"enum", {"list", "set", "auto_from_shots", "import_srt", "export_srt", "clear"}}, {"description", "Subtitle operation"}}},
+            {"cues", prop_arr("Subtitle cue objects [{id?, shotId?, speaker?, text, startSec, endSec}]", prop_obj("Subtitle cue"))},
+            {"srtPath", prop_str("SRT path for import_srt or export_srt")},
+            {"showSpeakerPrefix", prop_bool("Prefix dialogue with 'speaker: ' when generating cues (default false)")}
+        },
+        {"action"}));
 
     return list;
 }

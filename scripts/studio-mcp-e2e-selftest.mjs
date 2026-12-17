@@ -5,7 +5,7 @@
  * DirectStudio Phase 2 E2E Selftest
  * Verifies:
  *  - Streamable HTTP MCP server (:47921 / --port 0) + DNS Rebinding 403 guard
- *  - 100% tool coverage assertion (called=38/38 missing=none)
+ *  - 100% tool coverage assertion (called=44/44 missing=none)
  *  - Real Tela v0.5.21 calls: Ideogram still gen, tela serve worker, RefMod,
  *    H3 Draft 544p -> Refine LatentUpscaler 1088p, RelayVSR x2 2D upscale
  *  - Real FFmpeg/FFprobe QA: inspect frame, 3x2 contact sheet, hstack take compare,
@@ -89,7 +89,7 @@ async function stdioSmokeTest() {
         const r1 = JSON.parse(completeLines[0]);
         const r2 = JSON.parse(completeLines[1]);
         assert.equal(r1.result.serverInfo.name, 'directstudio');
-        assert.equal(r2.result.tools.length, 38);
+        assert.equal(r2.result.tools.length, 44);
         resolve();
       }
     });
@@ -141,7 +141,7 @@ async function main() {
         throw new Error(`Tool ${name} failed in ${dt}s: ${txt}`);
       }
       console.log(`  [${isErr ? 'ERR-OK' : 'OK'}] ${name.padEnd(28)} (${dt}s)`);
-      return { isError: isErr, payload };
+      return { isError: isErr, payload, content: j.result.content || [] };
     };
 
     // 1. /health + DNS Rebinding 403 Guard + initialize + tools/list
@@ -160,7 +160,7 @@ async function main() {
     assert.equal(initRes.result.serverInfo.name, 'directstudio');
     const listRes = await rpc('tools/list');
     const expectedTools = listRes.result.tools.map((t) => t.name);
-    assert.equal(expectedTools.length, 38, `Expected 38 MCP tools, got ${expectedTools.length}`);
+    assert.equal(expectedTools.length, 44, `Expected 44 MCP tools, got ${expectedTools.length}`);
     console.log(`[E2E] Handshake & DNS Rebinding guard OK (${expectedTools.length} tools advertised)`);
 
     // 2. Project & Hardware Status
@@ -334,9 +334,14 @@ async function main() {
       shotId: s1Id,
       cols: 3,
       rows: 2,
+      includeImage: true,
+      maxImageWidth: 640,
       outPath: path.join(WORKSPACE, 'qa_s01_contact_sheet.png'),
     });
     assert.ok(fs.existsSync(cs.payload.outputPath) && cs.payload.width > 800);
+    assert.equal(cs.payload.imageAttached, true);
+    assert.equal(cs.content?.[1]?.type, 'image');
+    assert.ok((cs.content?.[1]?.data || '').length > 100);
 
     const cmp = await callTool('compare_takes', {
       shotId: s1Id,
@@ -393,15 +398,86 @@ async function main() {
     await callTool('set_studio_ui', { viewMode: 'storyboard', selectedAssetId: charId });
     await callTool('delete_asset', { assetId: impId });
 
-    // 9. Assert 38/38 tool coverage
+    // 8.5 BYOA Short-Drama Workflow, Canvas DAG, Voiceover, Lip-Sync, Subtitles & Burned Rough Cut
+    const dramaWf = await callTool('build_drama_workflow', {
+      projectName: 'E2E BYOA Short Drama',
+      aspectRatio: '9:16',
+      resolution: '544p',
+      resetProject: false,
+      characters: [{ name: 'BYOA_Det', prompt: 'Clean sunlit portrait' }],
+      shots: [{
+        code: 'S03',
+        title: 'BYOA Dialogue Cut',
+        mode: 't2va',
+        durationSec: 2.0,
+        speaker: 'BYOA_Det',
+        dialogue: '真相就在这扇门背后。',
+        prompt: 'Bright daylight hallway leading to an open wooden door with soft breeze.',
+        refNames: ['BYOA_Det'],
+      }],
+      autoGenerateSubtitles: true,
+    });
+    const byoaShotId = dramaWf.payload.createdShotIds[0];
+    const cg1 = await callTool('get_canvas_graph', { autoSync: true });
+    assert.ok(cg1.payload.nodes.length >= 4 && cg1.payload.edges.length >= 2);
+    const cgMut = await callTool('mutate_canvas_graph', {
+      expectedRevision: cg1.payload.revision,
+      addNodes: [{ id: 'byoa_note', kind: 'script', label: 'Agent Note', x: 80, y: 420 }],
+    });
+    assert.equal(cgMut.payload.revision, cg1.payload.revision + 1);
+
+    const voRes = await callTool('synthesize_voiceover', {
+      text: '真相就在这扇门背后。',
+      speaker: 'BYOA_Det',
+      engine: 'sapi',
+      shotId: byoaShotId,
+      bindToShot: true,
+      updateSubtitle: true,
+    });
+    assert.equal(voRes.payload.ok, true);
+    assert.ok(fs.existsSync(voRes.payload.outputPath));
+
+    const lsRes = await callTool('apply_lip_sync', {
+      shotId: byoaShotId,
+      tier: 'draft',
+      dryRun: true,
+      alignFramesToAudio: true,
+    });
+    assert.equal(lsRes.payload.ok, true);
+    assert.equal(lsRes.payload.dryRun, true);
+    assert.ok(lsRes.payload.compiledTelaArgs.includes('--audio'));
+
+    const subGen = await callTool('manage_subtitles', { action: 'auto_from_shots' });
+    assert.ok(subGen.payload.cueCount >= 1);
+    const srtPath = path.join(WORKSPACE, 'e2e_byoa_subs.srt');
+    const subExp = await callTool('manage_subtitles', { action: 'export_srt', srtPath });
+    assert.ok(fs.existsSync(srtPath) && subExp.payload.srtText.includes('真相就在这扇门背后'));
+
+    const subRough = await callTool('export_rough_cut', {
+      outPath: path.join(WORKSPACE, 'e2e_rough_cut_subtitled.mp4'),
+      width: 1280,
+      height: 736,
+      srtPath,
+      burnSubtitles: true,
+      embedSubtitles: true,
+      normalizeLoudness: true,
+    });
+    assert.equal(subRough.payload.ok, true);
+    assert.equal(subRough.payload.burnedSubtitles, true);
+    assert.equal(subRough.payload.embeddedSubtitles, true);
+
+    // Restore tidy saved pilot project for downstream UI E2E tests
+    await callTool('open_studio_project', { path: projectFile });
+
+    // 9. Assert 44/44 tool coverage
     const missing = expectedTools.filter((t) => !calledTools.has(t));
     console.log(`\n[E2E COVERAGE] called=${calledTools.size}/${expectedTools.length} missing=${missing.length === 0 ? 'none' : missing.join(',')}`);
     assert.equal(missing.length, 0, `Missing MCP tools: ${missing.join(', ')}`);
 
     // 10. Stdio (--mcp) parity check
     await stdioSmokeTest();
-    console.log('[E2E STDIO] --mcp initialize + tools/list (38 tools) OK');
-    console.log('\nDIRECTSTUDIO MCP E2E PASS (38/38 tools + real Tela + FFmpeg QA + DirectCut .room)');
+    console.log('[E2E STDIO] --mcp initialize + tools/list (44 tools) OK');
+    console.log('\nDIRECTSTUDIO MCP E2E PASS (44/44 tools + real Tela + FFmpeg QA + Subtitles + DirectCut .room)');
   } finally {
     srvProc.kill();
   }

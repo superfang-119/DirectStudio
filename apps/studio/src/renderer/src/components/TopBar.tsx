@@ -14,7 +14,10 @@ interface TopBarProps {
   busy: boolean
   hwStatus: TelaHardwareStatus | null
   mcpStatus: McpStatus
+  byoaReadyCount: number
+  byoaDrawerOpen: boolean
   onChangeWorkspaceMode: (mode: WorkspaceMode) => void
+  onToggleByoaDrawer: () => void
   onNewProject: () => void
   onOpenTemplatesModal: () => void
   onOpenProject: () => void
@@ -39,7 +42,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   busy,
   hwStatus,
   mcpStatus,
+  byoaReadyCount,
+  byoaDrawerOpen,
   onChangeWorkspaceMode,
+  onToggleByoaDrawer,
   onNewProject,
   onOpenTemplatesModal,
   onOpenProject,
@@ -95,6 +101,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             🎬 视频制片
           </button>
           <button
+            className={`mode-switch-btn ${workspaceMode === 'canvas' ? 'active' : ''}`}
+            data-testid="mode-canvas"
+            onClick={() => onChangeWorkspaceMode('canvas')}
+            title="无限画布 DAG 与配音口型字幕编排视图"
+          >
+            🕸 无限画布
+          </button>
+          <button
             className={`mode-switch-btn ${workspaceMode === 'image' ? 'active' : ''}`}
             data-testid="mode-image"
             onClick={() => onChangeWorkspaceMode('image')}
@@ -134,7 +148,17 @@ export const TopBar: React.FC<TopBarProps> = ({
           {theme === 'dark' ? '☀ 亮色' : '🌙 暗黑'}
         </button>
 
-        <button className="status-pill" data-testid="btn-mcp-status" onClick={onOpenMcpModal} title="一键接入 Claude Code / Codex / Cursor / Antigravity">
+        <button
+          className={`status-pill ${byoaDrawerOpen ? 'active-pill' : ''}`}
+          data-testid="btn-byoa-director"
+          onClick={onToggleByoaDrawer}
+          title="打开原生 BYOA 编程 Agent 导演台（GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH / Antigravity / WorkBuddy）"
+        >
+          <span className={`dot ${byoaReadyCount > 0 ? '' : 'warn'}`} />
+          <span>🤖 BYOA ({byoaReadyCount})</span>
+        </button>
+
+        <button className="status-pill" data-testid="btn-mcp-status" onClick={onOpenMcpModal} title="一键接入 12 大编程 Agent (44/44 MCP)">
           <span className={`dot ${mcpStatus.running ? '' : 'warn'}`} />
           <span>MCP {mcpStatus.toolCount} ({mcpStatus.running ? `:${mcpStatus.port}` : '离线'})</span>
         </button>

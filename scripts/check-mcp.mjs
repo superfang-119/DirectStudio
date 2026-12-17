@@ -37,8 +37,10 @@ async function checkHttp(url) {
   const resources = await post({ jsonrpc: '2.0', id: 3, method: 'resources/list' })
   const readDir = await post({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'directstudio://skills/director' } })
   const readState = await post({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'directstudio://project/current/state' } })
+  const readByoa = await post({ jsonrpc: '2.0', id: 6, method: 'resources/read', params: { uri: 'directstudio://skills/drama-byoa' } })
+  const readCanvas = await post({ jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'directstudio://project/current/canvas' } })
 
-  verifyPayloads(init, tools, resources, readDir, readState)
+  verifyPayloads(init, tools, resources, readDir, readState, readByoa, readCanvas)
 }
 
 async function checkStdio(cliExe) {
@@ -95,14 +97,20 @@ async function checkStdio(cliExe) {
     send({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'directstudio://project/current/state' } })
     const readState = await waitReply(5)
 
-    verifyPayloads(init, tools, resources, readDir, readState)
+    send({ jsonrpc: '2.0', id: 6, method: 'resources/read', params: { uri: 'directstudio://skills/drama-byoa' } })
+    const readByoa = await waitReply(6)
+
+    send({ jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'directstudio://project/current/canvas' } })
+    const readCanvas = await waitReply(7)
+
+    verifyPayloads(init, tools, resources, readDir, readState, readByoa, readCanvas)
   } finally {
     child.stdin.end()
     child.kill()
   }
 }
 
-function verifyPayloads(init, tools, resources, readDir, readState) {
+function verifyPayloads(init, tools, resources, readDir, readState, readByoa, readCanvas) {
   if (init?.result?.serverInfo?.name !== 'directstudio') {
     throw new Error(`Unexpected serverInfo: ${JSON.stringify(init)}`)
   }
@@ -110,12 +118,12 @@ function verifyPayloads(init, tools, resources, readDir, readState) {
     throw new Error('Server initialize missing capabilities.resources')
   }
   const tCount = tools?.result?.tools?.length || 0
-  if (tCount !== 38) {
-    throw new Error(`Expected 38 MCP tools, got ${tCount}`)
+  if (tCount !== 44) {
+    throw new Error(`Expected 44 MCP tools, got ${tCount}`)
   }
   const rList = resources?.result?.resources || []
-  if (rList.length !== 5) {
-    throw new Error(`Expected 5 MCP resources, got ${rList.length}`)
+  if (rList.length !== 7) {
+    throw new Error(`Expected 7 MCP resources, got ${rList.length}`)
   }
   const dirText = readDir?.result?.contents?.[0]?.text || ''
   if (!dirText.includes('CFG=1.0')) {
@@ -125,6 +133,15 @@ function verifyPayloads(init, tools, resources, readDir, readState) {
   const parsedState = JSON.parse(stateText)
   if (!parsedState?.audit || typeof parsedState.shotCount !== 'number') {
     throw new Error('Unexpected JSON for directstudio://project/current/state')
+  }
+  const byoaText = readByoa?.result?.contents?.[0]?.text || ''
+  if (!byoaText.includes('build_drama_workflow')) {
+    throw new Error('Unexpected content for directstudio://skills/drama-byoa')
+  }
+  const canvasText = readCanvas?.result?.contents?.[0]?.text || ''
+  const parsedCanvas = JSON.parse(canvasText)
+  if (!parsedCanvas?.canvas || typeof parsedCanvas.canvas.revision !== 'number') {
+    throw new Error('Unexpected JSON for directstudio://project/current/canvas')
   }
   console.log(`DIRECTSTUDIO MCP CHECK PASS (${tCount} tools, ${rList.length} resources)`)
 }

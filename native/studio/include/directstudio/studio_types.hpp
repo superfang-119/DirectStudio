@@ -90,6 +90,48 @@ struct ShotCutToNext {
     bool operator==(const ShotCutToNext&) const = default;
 };
 
+struct StudioCanvasNode {
+    std::string id;
+    std::string kind = "shot"; // script | character | prop | scene | shot | voice | subtitle | export
+    std::string ref_id;        // linked StudioAsset.id or StudioShot.id
+    std::string label;
+    double x = 0.0;
+    double y = 0.0;
+    double width = 240.0;
+    double height = 132.0;
+    nlohmann::json data = nlohmann::json::object();
+
+    bool operator==(const StudioCanvasNode&) const = default;
+};
+
+struct StudioCanvasEdge {
+    std::string id;
+    std::string from_node_id;
+    std::string to_node_id;
+    std::string port = "flow"; // ref | first_frame | last_frame | audio | flow | subtitle
+
+    bool operator==(const StudioCanvasEdge&) const = default;
+};
+
+struct StudioCanvasGraph {
+    int64_t revision = 1;
+    std::vector<StudioCanvasNode> nodes;
+    std::vector<StudioCanvasEdge> edges;
+
+    bool operator==(const StudioCanvasGraph&) const = default;
+};
+
+struct StudioSubtitleCue {
+    std::string id;
+    std::string shot_id;
+    std::string speaker;
+    std::string text;
+    double start_sec = 0.0;
+    double end_sec = 0.0;
+
+    bool operator==(const StudioSubtitleCue&) const = default;
+};
+
 struct StudioShot {
     std::string id;
     std::string code;   // e.g. S01
@@ -98,6 +140,8 @@ struct StudioShot {
     QualityTier preferred_tier = QualityTier::BalancedLatentUp;
     std::string prompt;
     std::string audio_prompt;
+    std::string speaker;
+    std::string dialogue;
     int width = 960;
     int height = 544;
     std::string video_resolution = "544p";   // 480p | 544p | 768p | 1080p | custom
@@ -147,7 +191,7 @@ struct StudioShot {
 };
 
 struct TelaConfig {
-    std::string tela_exe = R"(E:\ai\tela\v0.5.21\bin\tela.exe)";
+    std::string tela_exe = R"(E:\ai\tela\v0.5.23\bin\tela.exe)";
     std::string models_dir = R"(E:\ai\tela\models)";
     std::string comfyui_models_dir = R"(D:\ai\ComfyUI_windows_portable-G313\ComfyUI\models)";
     std::string output_dir;
@@ -195,6 +239,8 @@ struct StudioProject {
     TelaConfig tela_config;
     std::vector<StudioAsset> assets;
     std::vector<StudioShot> shots;
+    StudioCanvasGraph canvas;
+    std::vector<StudioSubtitleCue> subtitles;
     nlohmann::json extra_fields = nlohmann::json::object();
 
     static StudioProject make_default(const std::string& project_name = "Untitled DirectStudio");
@@ -221,6 +267,14 @@ nlohmann::json to_json(const StudioShot& s);
 StudioShot shot_from_json(const nlohmann::json& j);
 nlohmann::json to_json(const TelaConfig& c);
 TelaConfig tela_config_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const StudioCanvasNode& n);
+StudioCanvasNode canvas_node_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const StudioCanvasEdge& e);
+StudioCanvasEdge canvas_edge_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const StudioCanvasGraph& g);
+StudioCanvasGraph canvas_graph_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const StudioSubtitleCue& c);
+StudioSubtitleCue subtitle_cue_from_json(const nlohmann::json& j);
 nlohmann::json to_json(const StudioProject& p);
 StudioProject project_from_json(const nlohmann::json& j);
 

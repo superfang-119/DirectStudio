@@ -7,6 +7,8 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <thread>
 
@@ -119,6 +121,89 @@ bool ensure_canny_control_video(
     }
     err = "FFmpeg Canny edge extraction failed: " + fr.output;
     return false;
+}
+
+std::string encode_bytes_base64(const std::string& bytes) {
+    static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((bytes.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i + 2 < bytes.size()) {
+        const uint32_t n = (static_cast<uint32_t>(static_cast<unsigned char>(bytes[i])) << 16) |
+                           (static_cast<uint32_t>(static_cast<unsigned char>(bytes[i + 1])) << 8) |
+                           static_cast<uint32_t>(static_cast<unsigned char>(bytes[i + 2]));
+        out.push_back(kB64[(n >> 18) & 63]);
+        out.push_back(kB64[(n >> 12) & 63]);
+        out.push_back(kB64[(n >> 6) & 63]);
+        out.push_back(kB64[n & 63]);
+        i += 3;
+    }
+    if (i < bytes.size()) {
+        const uint32_t b0 = static_cast<unsigned char>(bytes[i]);
+        const uint32_t b1 = (i + 1 < bytes.size()) ? static_cast<unsigned char>(bytes[i + 1]) : 0U;
+        const uint32_t n = (b0 << 16) | (b1 << 8);
+        out.push_back(kB64[(n >> 18) & 63]);
+        out.push_back(kB64[(n >> 12) & 63]);
+        out.push_back((i + 1 < bytes.size()) ? kB64[(n >> 6) & 63] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+std::string read_scaled_png_base64(const std::string& png_path, int max_width, int cur_width, size_t* out_bytes = nullptr) {
+    std::string target = png_path;
+    fs::path tmp_path;
+    std::error_code ec;
+    if (max_width > 0 && cur_width > max_width) {
+        tmp_path = directcut::utf8_to_path(png_path + ".b64tmp.png");
+        const std::string vf = "scale='min(" + std::to_string(max_width) + ",iw)':-2";
+        const ProcessRunResult fr = run_external_process(
+            resolve_ffmpeg_executable(),
+            {"-y", "-i", png_path, "-vf", vf, "-frames:v", "1", directcut::path_to_utf8(tmp_path)},
+            {}, {}, 30, nullptr);
+        if (fr.exit_code == 0 && fs::exists(tmp_path, ec)) {
+            target = directcut::path_to_utf8(tmp_path);
+        }
+    }
+    std::ifstream ifs(directcut::utf8_to_path(target), std::ios::binary);
+    std::string bytes;
+    if (ifs.is_open()) {
+        bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
+    if (!tmp_path.empty()) {
+        fs::remove(tmp_path, ec);
+    }
+    if (out_bytes) *out_bytes = bytes.size();
+    return encode_bytes_base64(bytes);
+}
+
+std::string format_rough_srt_ts(double sec) {
+    if (sec < 0.0) sec = 0.0;
+    const int64_t total_ms = static_cast<int64_t>(std::llround(sec * 1000.0));
+    const int64_t ms = total_ms % 1000;
+    const int64_t total_s = total_ms / 1000;
+    const int64_t s = total_s % 60;
+    const int64_t total_m = total_s / 60;
+    const int64_t m = total_m % 60;
+    const int64_t h = total_m / 60;
+    std::ostringstream oss;
+    oss << std::setw(2) << std::setfill('0') << h << ":"
+        << std::setw(2) << std::setfill('0') << m << ":"
+        << std::setw(2) << std::setfill('0') << s << ","
+        << std::setw(3) << std::setfill('0') << ms;
+    return oss.str();
+}
+
+std::string escape_ffmpeg_filter_path(const std::string& p) {
+    std::string out;
+    out.reserve(p.size() + 8);
+    for (char c : p) {
+        if (c == '\\') out.push_back('/');
+        else if (c == ':') out += "\\:";
+        else if (c == '\'') out += "\\'";
+        else out.push_back(c);
+    }
+    return out;
 }
 
 bool prepare_shot_for_render(
@@ -831,6 +916,14 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             res["cliCommand"] = "directstudio-cli --kitty-preview \"" + in_path + "\" --cols " + std::to_string(kopts.cols > 0 ? kopts.cols : 60);
             if (!kres.ok) res["kittyError"] = kres.error;
         }
+        if (args.value("includeImage", false)) {
+            const int max_w = std::clamp(args.value("maxImageWidth", 1024), 128, 4096);
+            size_t b64_src_bytes = 0;
+            const std::string b64 = read_scaled_png_base64(out_path, max_w, out_pb.width, &b64_src_bytes);
+            res["imageAttached"] = !b64.empty();
+            res["imageBytes"] = b64_src_bytes;
+            return tool_ok_with_image(std::move(res), b64, "image/png");
+        }
         return tool_ok(std::move(res));
     }
 
@@ -1367,7 +1460,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                     {"prompt", e.prompt}
                 });
             }
-            return tool_ok({
+            nlohmann::json cs_res = {
                 {"ok", true},
                 {"mode", "continuity_strip"},
                 {"outputPath", out_path},
@@ -1375,7 +1468,16 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
                 {"height", out_pb.height},
                 {"frameCount", entries.size()},
                 {"frames", fmeta}
-            });
+            };
+            if (args.value("includeImage", false)) {
+                const int max_w = std::clamp(args.value("maxImageWidth", 1280), 128, 4096);
+                size_t b64_src_bytes = 0;
+                const std::string b64 = read_scaled_png_base64(out_path, max_w, out_pb.width, &b64_src_bytes);
+                cs_res["imageAttached"] = !b64.empty();
+                cs_res["imageBytes"] = b64_src_bytes;
+                return tool_ok_with_image(std::move(cs_res), b64, "image/png");
+            }
+            return tool_ok(std::move(cs_res));
         }
 
         std::string in_path = args.value("path", "");
@@ -1416,7 +1518,7 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             return tool_error("FFmpeg contact sheet failed: " + fr.output);
         }
         const MediaProbeInfo out_pb = probe_media_file(out_path, false);
-        return tool_ok({
+        nlohmann::json cs_res = {
             {"ok", true},
             {"inputPath", in_path},
             {"outputPath", out_path},
@@ -1424,7 +1526,16 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             {"rows", rows},
             {"width", out_pb.width},
             {"height", out_pb.height}
-        });
+        };
+        if (args.value("includeImage", false)) {
+            const int max_w = std::clamp(args.value("maxImageWidth", 1280), 128, 4096);
+            size_t b64_src_bytes = 0;
+            const std::string b64 = read_scaled_png_base64(out_path, max_w, out_pb.width, &b64_src_bytes);
+            cs_res["imageAttached"] = !b64.empty();
+            cs_res["imageBytes"] = b64_src_bytes;
+            return tool_ok_with_image(std::move(cs_res), b64, "image/png");
+        }
+        return tool_ok(std::move(cs_res));
     }
 
     if (name == "compare_takes") {
@@ -1488,16 +1599,27 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
     if (name == "export_rough_cut") {
         StudioProject proj;
         std::string out_path;
+        std::string req_srt_path;
         {
             std::lock_guard<std::mutex> lk(mu_);
             proj = model_.project();
             const std::string req_out = args.value("outPath", "");
             out_path = req_out.empty() ? resolve_work_path(make_unique_stem("rough_cut") + ".mp4", "deliver") : resolve_work_path(req_out, "deliver");
+            if (args.contains("srtPath") && args.at("srtPath").is_string() && !args.at("srtPath").get<std::string>().empty()) {
+                req_srt_path = resolve_work_path(args.at("srtPath").get<std::string>(), "deliver");
+            }
         }
         const int target_w = align_dim_32(args.value("width", proj.target_width > 0 ? proj.target_width : 1920));
         const int target_h = align_dim_32(args.value("height", proj.target_height > 0 ? proj.target_height : 1080));
+        const std::string bgm_path = args.value("bgmPath", "");
+        const double bgm_vol = std::clamp(args.value("bgmVolume", 0.18), 0.0, 2.0);
+        const bool norm_loudness = args.value("normalizeLoudness", true);
+        const bool burn_subs = args.value("burnSubtitles", false);
+        const bool embed_subs = args.value("embedSubtitles", true);
+        const std::string sub_font = args.value("subtitleFont", "Microsoft YaHei");
+        const int sub_font_size = std::clamp(args.value("subtitleFontSize", target_h >= 1080 ? 22 : 18), 10, 72);
 
-        struct Seg { std::string path; bool is_image; bool has_audio; double dur; };
+        struct Seg { std::string path; bool is_image; bool has_audio; double dur; std::string shot_id; std::string dialogue; std::string speaker; };
         std::vector<Seg> segs;
         for (const auto& s : proj.shots) {
             const auto* t = s.resolved_take();
@@ -1505,14 +1627,64 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             const MediaProbeInfo pb = probe_media_file(t->output_path, false);
             const bool is_img = (s.mode == ShotMode::Image || pb.nb_frames <= 1);
             const double dur = pb.duration_sec > 0.05 ? pb.duration_sec : 2.0;
-            segs.push_back({t->output_path, is_img, (!is_img && pb.has_audio), dur});
+            segs.push_back({t->output_path, is_img, (!is_img && pb.has_audio), dur, s.id, s.dialogue, s.speaker});
         }
         if (segs.empty()) return tool_error("export_rough_cut: no rendered takes available in storyboard");
 
         const fs::path op = directcut::utf8_to_path(out_path);
+        std::error_code ec;
         if (op.has_parent_path()) {
-            std::error_code ec;
             fs::create_directories(op.parent_path(), ec);
+        }
+
+        // Resolve subtitles (inline args -> external srtPath -> project.subtitles -> shot dialogues)
+        std::vector<StudioSubtitleCue> cues;
+        if (args.contains("subtitles") && args.at("subtitles").is_array()) {
+            for (const auto& item : args.at("subtitles")) {
+                if (item.is_object()) cues.push_back(subtitle_cue_from_json(item));
+            }
+        } else if (!proj.subtitles.empty() && req_srt_path.empty()) {
+            cues = proj.subtitles;
+        } else if (req_srt_path.empty()) {
+            double cursor = 0.0;
+            for (const auto& seg : segs) {
+                if (!seg.dialogue.empty()) {
+                    StudioSubtitleCue c;
+                    c.id = directcut::generate_uuid();
+                    c.shot_id = seg.shot_id;
+                    c.speaker = seg.speaker;
+                    c.text = seg.dialogue;
+                    c.start_sec = cursor;
+                    c.end_sec = cursor + seg.dur;
+                    cues.push_back(std::move(c));
+                }
+                cursor += seg.dur;
+            }
+        }
+
+        std::string active_srt_path;
+        size_t sub_count = cues.size();
+        if (!req_srt_path.empty() && fs::exists(directcut::utf8_to_path(req_srt_path), ec)) {
+            active_srt_path = req_srt_path;
+        } else if (!cues.empty()) {
+            fs::path sidecar = op;
+            sidecar.replace_extension(".srt");
+            active_srt_path = directcut::path_to_utf8(sidecar);
+            std::ostringstream sbuf;
+            int sidx = 1;
+            for (const auto& c : cues) {
+                if (c.text.empty()) continue;
+                sbuf << sidx++ << "\n"
+                     << format_rough_srt_ts(c.start_sec) << " --> " << format_rough_srt_ts(std::max(c.start_sec + 0.1, c.end_sec)) << "\n"
+                     << c.text << "\n\n";
+            }
+            const std::string stext = sbuf.str();
+            if (!stext.empty()) {
+                std::ofstream sofs(sidecar, std::ios::binary | std::ios::trunc);
+                sofs.write(stext.data(), static_cast<std::streamsize>(stext.size()));
+            } else {
+                active_srt_path.clear();
+            }
         }
 
         std::vector<std::string> fargs = {"-y"};
@@ -1539,30 +1711,86 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             concat_pads.push_back("[v" + std::to_string(i) + "][a" + std::to_string(i) + "]");
         }
         for (const auto& pad : concat_pads) fc << pad;
-        fc << "concat=n=" << segs.size() << ":v=1:a=1[vout][aout]";
 
-        std::vector<std::string> base_fargs = fargs;
-        base_fargs.insert(base_fargs.end(), {
-            "-filter_complex", fc.str(),
-            "-map", "[vout]", "-map", "[aout]"
-        });
+        const bool has_subs = !active_srt_path.empty() && fs::exists(directcut::utf8_to_path(active_srt_path), ec);
+        const bool do_burn = burn_subs && has_subs;
+        const bool do_embed = embed_subs && has_subs;
+        const bool has_bgm = !bgm_path.empty() && fs::exists(directcut::utf8_to_path(bgm_path), ec);
 
-        ProcessRunResult fr;
         const std::vector<std::vector<std::string>> enc_profiles = {
             {"-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18"},
             {"-c:v", "libopenh264", "-b:v", "12M"},
             {"-c:v", "mpeg4", "-q:v", "3"}
         };
         const std::string ffmpeg_bin = resolve_ffmpeg_executable();
-        for (const auto& vcodec_args : enc_profiles) {
-            std::vector<std::string> try_args = base_fargs;
-            try_args.insert(try_args.end(), vcodec_args.begin(), vcodec_args.end());
-            try_args.insert(try_args.end(), {
-                "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                out_path
+
+        auto run_export = [&](bool apply_loudnorm) -> ProcessRunResult {
+            std::vector<std::string> base_fargs = fargs;
+            std::ostringstream fc_cur;
+            fc_cur << fc.str();
+            int cur_in = next_in;
+
+            const std::string v_after_concat = do_burn ? "[vcat]" : "[vout]";
+            const std::string a_after_concat = "[acat]";
+            fc_cur << "concat=n=" << segs.size() << ":v=1:a=1" << v_after_concat << a_after_concat;
+
+            if (do_burn) {
+                const std::string esc_srt = escape_ffmpeg_filter_path(active_srt_path);
+                fc_cur << ";[vcat]subtitles='" << esc_srt << "':force_style='FontName=" << sub_font
+                       << ",FontSize=" << sub_font_size
+                       << ",PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=36'[vout]";
+            }
+
+            if (has_bgm) {
+                const int bgm_in = cur_in++;
+                base_fargs.insert(base_fargs.end(), {"-stream_loop", "-1", "-i", bgm_path});
+                fc_cur << ";[" << bgm_in << ":a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume="
+                       << bgm_vol << "[abgm];[acat][abgm]amix=inputs=2:duration=first:dropout_transition=0.5:normalize=0[amixout]";
+                if (apply_loudnorm) {
+                    fc_cur << ";[amixout]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.85[aout]";
+                } else {
+                    fc_cur << ";[amixout]alimiter=limit=0.85[aout]";
+                }
+            } else if (apply_loudnorm) {
+                fc_cur << ";[acat]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.85[aout]";
+            } else {
+                fc_cur << ";[acat]alimiter=limit=0.85[aout]";
+            }
+
+            int sub_in = -1;
+            if (do_embed) {
+                sub_in = cur_in++;
+                base_fargs.insert(base_fargs.end(), {"-i", active_srt_path});
+            }
+
+            base_fargs.insert(base_fargs.end(), {
+                "-filter_complex", fc_cur.str(),
+                "-map", "[vout]", "-map", "[aout]"
             });
-            fr = run_external_process(ffmpeg_bin, try_args, {}, {}, 180, nullptr);
-            if (fr.exit_code == 0 && fs::exists(op)) break;
+            if (do_embed && sub_in >= 0) {
+                base_fargs.insert(base_fargs.end(), {"-map", std::to_string(sub_in) + ":0", "-c:s", "mov_text"});
+            }
+
+            ProcessRunResult out_fr;
+            for (const auto& vcodec_args : enc_profiles) {
+                std::vector<std::string> try_args = base_fargs;
+                try_args.insert(try_args.end(), vcodec_args.begin(), vcodec_args.end());
+                try_args.insert(try_args.end(), {
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    out_path
+                });
+                out_fr = run_external_process(ffmpeg_bin, try_args, {}, {}, 180, nullptr);
+                if (out_fr.exit_code == 0 && fs::exists(op)) break;
+            }
+            return out_fr;
+        };
+
+        ProcessRunResult fr = run_export(norm_loudness);
+        if ((fr.exit_code != 0 || !fs::exists(op)) && norm_loudness &&
+            (fr.output.find("NaN") != std::string::npos || fr.output.find("Invalid argument") != std::string::npos)) {
+            std::error_code rm_ec;
+            fs::remove(op, rm_ec);
+            fr = run_export(false);
         }
         if (fr.exit_code != 0 || !fs::exists(op)) {
             return tool_error("FFmpeg export_rough_cut failed: " + fr.output);
@@ -1577,7 +1805,12 @@ std::optional<nlohmann::json> StudioMcpEngine::dispatch_render_qa_tool(const std
             {"durationSec", qa.duration_sec},
             {"audioSr", qa.audio_sr},
             {"avDriftMs", qa.av_drift_ms},
-            {"decodeXerrorOk", qa.decode_xerror_ok}
+            {"decodeXerrorOk", qa.decode_xerror_ok},
+            {"srtPath", active_srt_path},
+            {"subtitleCount", sub_count},
+            {"burnedSubtitles", do_burn},
+            {"embeddedSubtitles", do_embed},
+            {"bgmMixed", has_bgm}
         });
     }
 

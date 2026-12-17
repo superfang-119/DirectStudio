@@ -142,7 +142,15 @@ describe('DirectStudio Renderer Helpers', () => {
       assert.equal(tomlDel.includes('[mcp_servers.directstudio]'), false)
 
       const hosts = detectAgentHosts({ homeDir: tmpRoot, appDataDir: tmpRoot })
-      assert.equal(hosts.length, 6)
+      assert.equal(hosts.length, 12)
+      assert.ok(hosts.some((h) => h.host === 'dsh'))
+      assert.ok(hosts.some((h) => h.host === 'workbuddy'))
+
+      const dshCfg = path.join(tmpRoot, 'dsh_mcp.json')
+      const resDsh = setupAgentHost('dsh', { configFile: dshCfg, transport: 'http', homeDir: tmpRoot, installSkills: true })
+      assert.equal(resDsh.ok, true)
+      assert.equal(resDsh.skillsInstalled, true)
+      assert.ok(JSON.parse(readFileSync(dshCfg, 'utf-8')).mcpServers.directstudio.url.includes('47921'))
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true })
     }

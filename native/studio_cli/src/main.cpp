@@ -498,13 +498,13 @@ int run_selftest_cmd() {
                  hw.error);
     }
 
-    // 8. MCP Engine 38-tool catalog, JSON-RPC handshake, atomic rollback & DNS rebinding guard
+    // 8. MCP Engine 44-tool catalog, JSON-RPC handshake, atomic rollback & DNS rebinding guard
     {
         const auto schemas = StudioMcpEngine::all_tool_schemas();
         std::set<std::string> names;
         for (const auto& t : schemas) names.insert(t.value("name", ""));
-        tr.check("mcp.schema_38_tools_unique",
-                 schemas.is_array() && schemas.size() == 38 && names.size() == 38,
+        tr.check("mcp.schema_44_tools_unique",
+                 schemas.is_array() && schemas.size() == 44 && names.size() == 44,
                  "got size=" + std::to_string(schemas.size()) + " unique=" + std::to_string(names.size()));
 
         StudioMcpEngine engine(directcut::path_to_utf8(tmp_dir / "mcp_ws"));
@@ -512,7 +512,7 @@ int run_selftest_cmd() {
         const auto list_res = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}});
         tr.check("mcp.jsonrpc_initialize_and_list",
                  init_res.response["result"]["serverInfo"]["name"] == "directstudio" &&
-                 list_res.response["result"]["tools"].size() == 38);
+                 list_res.response["result"]["tools"].size() == 44);
 
         engine.call_tool("new_studio_project", {{"name", "AtomicTest"}});
         engine.call_tool("add_shot", {{"title", "InitialShot"}});
@@ -642,22 +642,28 @@ int run_selftest_cmd() {
                  continuity_ok && !rep.ok && rep.blocked_shots == 1 && saw_missing_flf && saw_mixed_ratio);
     }
 
-    // 10. MCP Resources (5 entries) & Built-in 6 Templates + Portable .dstudio.zip roundtrip
+    // 10. MCP Resources (7 entries) & Built-in 6 Templates + Portable .dstudio.zip roundtrip
     {
         StudioMcpEngine engine(directcut::path_to_utf8(tmp_dir / "mcp_res_ws"));
         const auto init_r = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 10}, {"method", "initialize"}});
         const auto rlist = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 11}, {"method", "resources/list"}});
         const auto rread1 = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 12}, {"method", "resources/read"}, {"params", {{"uri", "directstudio://skills/director"}}}});
         const auto rread2 = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 13}, {"method", "resources/read"}, {"params", {{"uri", "directstudio://project/current/state"}}}});
+        const auto rread3 = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 14}, {"method", "resources/read"}, {"params", {{"uri", "directstudio://skills/drama-byoa"}}}});
+        const auto rread4 = engine.handle_jsonrpc({{"jsonrpc", "2.0"}, {"id", 15}, {"method", "resources/read"}, {"params", {{"uri", "directstudio://project/current/canvas"}}}});
 
         const bool has_res_cap = init_r.response["result"]["capabilities"].contains("resources");
         const auto& resources = rlist.response["result"]["resources"];
         const std::string dir_txt = rread1.response["result"]["contents"][0].value("text", "");
         const std::string state_txt = rread2.response["result"]["contents"][0].value("text", "");
-        tr.check("mcp.resources_list_and_read_5_entries",
-                 has_res_cap && resources.size() == 5 &&
+        const std::string byoa_txt = rread3.response["result"]["contents"][0].value("text", "");
+        const std::string canvas_txt = rread4.response["result"]["contents"][0].value("text", "");
+        tr.check("mcp.resources_list_and_read_7_entries",
+                 has_res_cap && resources.size() == 7 &&
                  dir_txt.find("CFG=1.0") != std::string::npos &&
-                 state_txt.find("\"audit\"") != std::string::npos);
+                 state_txt.find("\"audit\"") != std::string::npos &&
+                 byoa_txt.find("build_drama_workflow") != std::string::npos &&
+                 canvas_txt.find("\"canvas\"") != std::string::npos);
 
         const auto tpls = list_studio_templates();
         bool all_tpl_ok = (tpls.size() == 6);
@@ -736,6 +742,127 @@ int run_selftest_cmd() {
                  !contains_arg(low_args, "--preload-codecs") &&
                  contains_arg(img_args, "--cuda-graph") &&
                  img_srv.ok && !img_srv.payload.contains("upscaler"));
+    }
+
+    // 12. Native BYOA Infinite Canvas DAG, Drama Workflow, Voiceover, Lip-Sync DryRun & Subtitled Rough Cut
+    {
+        const auto ws_byoa = tmp_dir / "byoa_ws";
+        StudioMcpEngine byoa_eng(directcut::path_to_utf8(ws_byoa));
+        auto parse_ok_text = [](const nlohmann::json& res) {
+            return nlohmann::json::parse(res.at("content").at(0).at("text").get<std::string>());
+        };
+
+        const auto wf = byoa_eng.call_tool("build_drama_workflow", {
+            {"projectName", "BYOA_Drama_Test"},
+            {"aspectRatio", "9:16"},
+            {"resolution", "544p"},
+            {"resetProject", true},
+            {"characters", nlohmann::json::array({
+                {{"name", "Heroine"}, {"prompt", "Bright natural daylight portrait of young detective, crisp face."}}
+            })},
+            {"shots", nlohmann::json::array({
+                {{"code", "S01"}, {"title", "Opening"}, {"mode", "ref2va"}, {"durationSec", 2.0}, {"speaker", "Heroine"}, {"dialogue", "雨停之前，证据必须找到。"}, {"prompt", "Heroine walks out onto bright rooftop balcony in wind."}, {"refNames", nlohmann::json::array({"Heroine"})}},
+                {{"code", "S02"}, {"title", "Reveal"}, {"mode", "t2va"}, {"durationSec", 2.0}, {"speaker", "Heroine"}, {"dialogue", "原来线索一直在这里。"}, {"prompt", "Close-up of silver key glinting in morning sunlight."}}
+            })},
+            {"autoGenerateSubtitles", true}
+        });
+        const auto wf_j = parse_ok_text(wf);
+        const std::string s1_id = wf_j["createdShotIds"][0].get<std::string>();
+
+        const auto g1 = parse_ok_text(byoa_eng.call_tool("get_canvas_graph", {{"autoSync", true}}));
+        const int64_t rev1 = g1["revision"].get<int64_t>();
+        const auto m_bad = byoa_eng.call_tool("mutate_canvas_graph", {
+            {"expectedRevision", rev1 + 99},
+            {"autoLayout", true}
+        });
+        const auto m_ok = byoa_eng.call_tool("mutate_canvas_graph", {
+            {"expectedRevision", rev1},
+            {"addNodes", nlohmann::json::array({
+                {{"id", "note_dir"}, {"kind", "script"}, {"label", "Director Note"}, {"x", 80}, {"y", 420}}
+            })}
+        });
+        const auto m_ok_j = parse_ok_text(m_ok);
+        tr.check("byoa.canvas_dag_optimistic_lock_and_sync",
+                 !wf.value("isError", true) &&
+                 wf_j["shotCount"] == 2 &&
+                 g1["nodes"].size() >= 4 &&
+                 m_bad.value("isError", false) == true &&
+                 m_ok_j["revision"].get<int64_t>() == rev1 + 1);
+
+        const std::string srt_out = directcut::path_to_utf8(ws_byoa / "deliver" / "byoa_test.srt");
+        const auto sub_gen = parse_ok_text(byoa_eng.call_tool("manage_subtitles", {{"action", "auto_from_shots"}}));
+        const auto sub_exp = parse_ok_text(byoa_eng.call_tool("manage_subtitles", {{"action", "export_srt"}, {"srtPath", srt_out}}));
+        byoa_eng.call_tool("manage_subtitles", {{"action", "clear"}});
+        const auto sub_imp = parse_ok_text(byoa_eng.call_tool("manage_subtitles", {{"action", "import_srt"}, {"srtPath", srt_out}}));
+        tr.check("byoa.drama_workflow_subtitles_and_srt_roundtrip",
+                 sub_gen["cueCount"] == 2 &&
+                 fs::exists(directcut::utf8_to_path(srt_out)) &&
+                 sub_exp["srtText"].get<std::string>().find("00:00:") != std::string::npos &&
+                 sub_imp["cueCount"] == 2);
+
+        const auto vo = byoa_eng.call_tool("synthesize_voiceover", {
+            {"text", "雨停之前，证据必须找到。"},
+            {"speaker", "Heroine"},
+            {"engine", "sapi"},
+            {"shotId", s1_id},
+            {"bindToShot", true},
+            {"updateSubtitle", true}
+        });
+        const auto vo_j = parse_ok_text(vo);
+        const auto ls = byoa_eng.call_tool("apply_lip_sync", {
+            {"shotId", s1_id},
+            {"dryRun", true},
+            {"alignFramesToAudio", true}
+        });
+        const auto ls_j = parse_ok_text(ls);
+
+        // Generate a quick synthetic MP4 via bundled ffmpeg to test multimodal includeImage + burned-in subtitle rough cut
+        const std::string sample_clip = directcut::path_to_utf8(ws_byoa / "sample_s01.mp4");
+        const ProcessRunResult mk_vid = run_external_process(
+            resolve_ffmpeg_executable(),
+            {"-y", "-f", "lavfi", "-i", "color=c=#224466:s=320x544:d=1.2", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1.2", "-c:v", "libopenh264", "-c:a", "aac", "-shortest", sample_clip},
+            {}, {}, 30, nullptr);
+        const auto insp = byoa_eng.call_tool("inspect_asset_frame", {
+            {"path", sample_clip},
+            {"includeImage", true},
+            {"maxImageWidth", 256}
+        });
+        const auto insp_j = parse_ok_text(insp);
+        byoa_eng.call_tool("manage_takes", {
+            {"shotId", s1_id},
+            {"action", "add"},
+            {"take", {{"outputPath", sample_clip}, {"tier", "draft"}, {"width", 320}, {"height", 544}, {"durationSec", 1.2}}}
+        });
+        const std::string sub_mp4 = directcut::path_to_utf8(ws_byoa / "deliver" / "byoa_subtitled.mp4");
+        const auto rc = byoa_eng.call_tool("export_rough_cut", {
+            {"outPath", sub_mp4},
+            {"width", 320},
+            {"height", 544},
+            {"burnSubtitles", true},
+            {"embedSubtitles", true}
+        });
+        const auto rc_j = parse_ok_text(rc);
+
+        const std::string rc_detail =
+            "vo_err=" + std::to_string(vo.value("isError", true)) +
+            " ls_err=" + std::to_string(ls.value("isError", true)) +
+            " ls_args=" + ls_j.value("compiledTelaArgs", nlohmann::json::array()).dump() +
+            " mk_rc=" + std::to_string(mk_vid.exit_code) +
+            " insp_cnt=" + std::to_string(insp.at("content").size()) +
+            " rc=" + rc.dump();
+        tr.check("byoa.voiceover_lipsync_dryrun_and_multimodal_frame_b64",
+                 !vo.value("isError", true) && vo_j["ok"] == true &&
+                 fs::exists(directcut::utf8_to_path(vo_j["outputPath"].get<std::string>())) &&
+                 ls_j["ok"] == true && ls_j["dryRun"] == true &&
+                 contains_arg(ls_j["compiledTelaArgs"].get<std::vector<std::string>>(), "--audio") &&
+                 mk_vid.exit_code == 0 &&
+                 insp.at("content").size() == 2 &&
+                 insp.at("content").at(1).value("type", "") == "image" &&
+                 !insp.at("content").at(1).value("data", "").empty() &&
+                 insp_j["imageAttached"] == true &&
+                 rc_j["ok"] == true && rc_j["burnedSubtitles"] == true &&
+                 fs::exists(directcut::utf8_to_path(sub_mp4)),
+                 rc_detail);
     }
 
     fs::remove_all(tmp_dir, ec);
