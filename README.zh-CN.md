@@ -75,7 +75,7 @@ DirectStudio 会自动扫描本地模型目录并根据权重文件名动态匹�
 
 ### 方式一：直接下载安装包
 1. 前往 **[Releases v1.0.0](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)** 下载 **`DirectStudio-1.0.0-win-x64-setup.exe`** 或免安装便携版 **`-portable.exe`**。
-2. 本地配置好 **[Tela](https://github.com/sfumato-ai/tela)**（`v0.5.23+`，位于 `PATH` 或通过环境变量 `DIRECTSTUDIO_TELA_EXE` 指定）。
+2. 本地配置好 **[Tela](https://github.com/sfumato-ai/tela)**（`v0.5.23+`，已落地 `tela serve` 请求级动态 LoRA 切换与禁用 `--spectral` 守卫，位于 `PATH` 或通过环境变量 `DIRECTSTUDIO_TELA_EXE` 指定）。
 3. 启动 **DirectStudio**——内置 FFmpeg 9.1（GNU LGPL v3.0）与 `:47921/mcp` 通道自动就绪。
 
 ### 方式二：30 秒接入 AI 智能体（44/44 MCP · 12 宿主原生 BYOA）

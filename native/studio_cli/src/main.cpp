@@ -865,6 +865,84 @@ int run_selftest_cmd() {
                  rc_detail);
     }
 
+    // 37. v0.5.23 serve per-request dynamic LoRA switching (video & image) + default dedup + --spectral guard
+    {
+        auto array_has = [](const nlohmann::json& arr, const std::string& exact) {
+            if (!arr.is_array()) return false;
+            for (const auto& item : arr) {
+                if (item.is_string() && item.get<std::string>() == exact) return true;
+            }
+            return false;
+        };
+        auto array_has_prefix = [](const nlohmann::json& arr, const std::string& prefix) {
+            if (!arr.is_array()) return false;
+            for (const auto& item : arr) {
+                if (item.is_string() && item.get<std::string>().rfind(prefix, 0) == 0) return true;
+            }
+            return false;
+        };
+
+        StudioShot v_custom;
+        v_custom.id = "shot_v_lora";
+        v_custom.mode = ShotMode::T2VA;
+        v_custom.prompt = "Sunlit courtyard martial arts rehearsal.";
+        v_custom.width = 960;
+        v_custom.height = 544;
+        v_custom.frames = 39;
+        v_custom.steps = 4;
+        v_custom.lora_path = "E:/ai/tela/models/loras/Motion_Repair_V2.safetensors";
+        v_custom.lora_strength = 0.55;
+        const auto sp_v_custom = build_serve_payload_safe(v_custom, false);
+
+        StudioShot v_dup = v_custom;
+        v_dup.lora_path = "E:/ai/tela/models/loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors";
+        v_dup.lora_strength = 1.0;
+        const auto sp_v_dup = build_serve_payload_safe(v_dup, false);
+
+        StudioShot i_custom;
+        i_custom.id = "shot_i_lora";
+        i_custom.mode = ShotMode::Image;
+        i_custom.image_model = "ideogram_4_6";
+        i_custom.prompt = "Golden hour sunlit portrait studio.";
+        i_custom.width = 1024;
+        i_custom.height = 1024;
+        i_custom.lora_path = "E:/ai/tela/models/loras/custom_portrait_style.safetensors";
+        i_custom.lora_strength = 0.65;
+        const auto sp_i_custom = build_serve_payload_safe(i_custom, false);
+
+        StudioShot i_dup = i_custom;
+        i_dup.lora_path = "E:/ai/tela/models/loras/ID46dev_NB3_000001400.safetensors";
+        const auto sp_i_dup = build_serve_payload_safe(i_dup, false);
+
+        const auto sp_guard = build_serve_payload_safe(v_custom, true);
+        TelaConfig cfg_no_spec;
+        const auto cli_args = build_tela_render_args(v_custom, QualityTier::Draft, cfg_no_spec, "out_v37.mp4", {});
+
+        const nlohmann::json& v_opts = sp_v_custom.payload.contains("options") ? sp_v_custom.payload.at("options") : nlohmann::json::array();
+        const nlohmann::json& v_dup_opts = sp_v_dup.payload.contains("options") ? sp_v_dup.payload.at("options") : nlohmann::json::array();
+        const nlohmann::json& i_opts = sp_i_custom.payload.contains("options") ? sp_i_custom.payload.at("options") : nlohmann::json::array();
+        const nlohmann::json& i_dup_opts = sp_i_dup.payload.contains("options") ? sp_i_dup.payload.at("options") : nlohmann::json::array();
+
+        const bool ok_37 =
+            sp_v_custom.ok &&
+            array_has(v_opts, "lora=E:/ai/tela/models/loras/Motion_Repair_V2.safetensors:0.55") &&
+            !array_has_prefix(v_opts, "spectral") &&
+            !sp_v_custom.payload.contains("upscaler") &&
+            sp_v_dup.ok &&
+            !array_has_prefix(v_dup_opts, "lora=") &&
+            sp_i_custom.ok &&
+            array_has(i_opts, "lora=E:/ai/tela/models/loras/custom_portrait_style.safetensors:0.65") &&
+            sp_i_dup.ok &&
+            !sp_i_dup.payload.contains("options") &&
+            !i_dup_opts.contains("lora=") &&
+            !sp_guard.ok &&
+            !contains_arg(cli_args, "--spectral");
+
+        tr.check("perf.v0523_serve_per_request_lora_and_no_spectral",
+                 ok_37,
+                 "v_opts=" + v_opts.dump() + " v_dup_opts=" + v_dup_opts.dump() + " i_opts=" + i_opts.dump());
+    }
+
     fs::remove_all(tmp_dir, ec);
     std::cout << "\nSTUDIO SELFTEST " << (tr.failed == 0 ? "OK" : "FAILED")
               << " (" << tr.passed << "/" << (tr.passed + tr.failed) << " passed, "

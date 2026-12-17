@@ -6,4 +6,6 @@
 - [26-DirectStudio-原生BYOA短剧导演与44工具MCP全链路验收报告.md](26-DirectStudio-原生BYOA短剧导演与44工具MCP全链路验收报告.md) — **原生 BYOA + 44 工具 MCP + 无限画布终验报告**：`selftest` 36/36、`test:unit` 8/8、`mcp:check` 44 tools / 7 resources、`test:mcp` 44/44 真机覆盖及 `test:ui` 17/17 (28.58s) 全绿通过。
 
 ## 未完成
-- 当前 `v1.0.0` + 原生 BYOA 全链路验收均已通过。
+- [27-DirectStudio-Tela-v0.5.23四项新特性真机AB实测与工程落地报告.md](27-DirectStudio-Tela-v0.5.23四项新特性真机AB实测与工程落地报告.md) — **Tela `v0.5.23` 四项新特性实测与工程落地报告**：同 Seed 真机 A/B 实测（`bt709` VUI 标签、`vae-video-dec` 量化核验、封禁 `--spectral`、打通 `tela serve` 请求级动态 LoRA 切换与 UI 分镜选择器）；全量回归 `selftest` 37/37、`test:unit` 8/8、`mcp:check` 44 tools / 7 resources、`test:ui` 17/17 (28.81s) 全绿通过。
+
+- 当前 `v1.0.0` + 原生 BYOA + Tela `v0.5.23` 动态 LoRA 工程落地全链路验收均已通过。

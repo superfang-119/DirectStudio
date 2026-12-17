@@ -82,6 +82,8 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
   const [leadOut, setLeadOut] = useState('')
   const [nextFrame, setNextFrame] = useState('')
   const [cutMatch, setCutMatch] = useState('')
+  const [loraPath, setLoraPath] = useState('')
+  const [loraStrength, setLoraStrength] = useState(0.75)
 
   useEffect(() => {
     setTitle(shot?.title || '')
@@ -91,12 +93,14 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
     setLeadOut(shot?.cutToNext?.leadOut || '')
     setNextFrame(shot?.cutToNext?.nextFrame || '')
     setCutMatch(shot?.cutToNext?.match || '')
+    setLoraPath(shot?.loraPath || '')
+    setLoraStrength(typeof shot?.loraStrength === 'number' && shot.loraStrength > 0 ? shot.loraStrength : 0.75)
     if (shot && shot.preferredTier !== 'draft') {
       setRefineTier(shot.preferredTier)
     } else {
       setRefineTier('balanced_latent_up')
     }
-  }, [shot?.id, shot?.title, shot?.prompt, shot?.preferredTier, shot?.sceneTag, shot?.cutToNext])
+  }, [shot?.id, shot?.title, shot?.prompt, shot?.preferredTier, shot?.sceneTag, shot?.cutToNext, shot?.loraPath, shot?.loraStrength])
 
   const imageAssets = useMemo(
     () => assets.filter((a) => a.kind !== 'audio' && a.kind !== 'refmod' && !isVideoPath(a.filePath)),
@@ -914,6 +918,47 @@ export const ShotInspector: React.FC<ShotInspectorProps> = ({
               </div>
             )
           })()}
+        </div>
+
+        <div className="field">
+          <label className="field-label">分镜动态 LoRA（tela serve 请求级切换，零重启）</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <select
+              className="select"
+              data-testid="shot-lora-select"
+              style={{ flex: 1 }}
+              value={loraPath}
+              onChange={(e) => {
+                const v = e.target.value
+                setLoraPath(v)
+                void onPatchShot(shot.id, { loraPath: v, loraStrength })
+              }}
+            >
+              <option value="">-- 默认 / 跟随 Worker --</option>
+              {(hwStatus?.discoveredLoras || []).map((lr) => (
+                <option key={lr.path} value={lr.path}>{lr.name}</option>
+              ))}
+            </select>
+            <input
+              className="input"
+              data-testid="shot-lora-strength"
+              type="number"
+              min={0.1}
+              max={1.5}
+              step={0.05}
+              style={{ width: 68 }}
+              title="LoRA 权重 (0.10..1.50)"
+              value={loraStrength}
+              onChange={(e) => {
+                const raw = Number(e.target.value)
+                const clamped = Number.isFinite(raw) ? Math.min(1.5, Math.max(0.1, raw)) : 0.75
+                setLoraStrength(clamped)
+                if (loraPath) {
+                  void onPatchShot(shot.id, { loraPath, loraStrength: clamped })
+                }
+              }}
+            />
+          </div>
         </div>
 
         <div className="field">

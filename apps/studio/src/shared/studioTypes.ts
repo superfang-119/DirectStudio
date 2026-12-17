@@ -155,6 +155,8 @@ export interface StudioShot {
   refCacheDna?: boolean
   refs: ShotRefBinding[]
   dials: string[]
+  loraPath?: string
+  loraStrength?: number
   takes: ShotTake[]
   activeTakeId?: string
   sceneTag?: string

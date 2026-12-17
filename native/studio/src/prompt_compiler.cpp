@@ -1062,6 +1062,27 @@ std::vector<std::string> build_tela_upscale_args(
     return build_tela_upscale_args(input_path, engine, cfg, output_path, opts);
 }
 
+namespace {
+
+bool is_default_serve_worker_lora(ShotMode mode, const std::string& lora_path) {
+    const std::string name = lower_ascii(fs::path(directcut::utf8_to_path(lora_path)).filename().string());
+    if (name.empty()) return true;
+    if (mode == ShotMode::Image) {
+        return name == "id46dev_nb3_000001400.safetensors";
+    }
+    return name == "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors" ||
+           name.find("h3_fl2v_turbo_4step") != std::string::npos;
+}
+
+void append_serve_lora_option(nlohmann::json& opts, const StudioShot& shot) {
+    if (shot.lora_path.empty() || lower_ascii(shot.lora_path) == "none") return;
+    if (is_default_serve_worker_lora(shot.mode, shot.lora_path)) return;
+    const double strength = std::clamp(shot.lora_strength > 0.0 ? shot.lora_strength : 0.75, 0.05, 2.0);
+    opts.push_back("lora=" + join_lora_strength(shot.lora_path, strength));
+}
+
+} // namespace
+
 ServePayloadResult build_serve_payload_safe(const StudioShot& shot, bool allow_upscaler_in_serve) {
     ServePayloadResult out;
     if (allow_upscaler_in_serve) {
@@ -1070,9 +1091,12 @@ ServePayloadResult build_serve_payload_safe(const StudioShot& shot, bool allow_u
         return out;
     }
 
+    // Never inject --spectral / spectral= in serve or CLI defaults (empirical v0.5.23 audit: disables cuda_graph and degrades face/props).
     if (shot.mode == ShotMode::Image) {
         const int w = align_dim_32(shot.width > 0 ? shot.width : 1024);
         const int h = align_dim_32(shot.height > 0 ? shot.height : 1024);
+        nlohmann::json opts = nlohmann::json::array();
+        append_serve_lora_option(opts, shot);
         out.payload = {
             {"prompt", shot.prompt},
             {"size", std::to_string(w) + "x" + std::to_string(h)},
@@ -1080,6 +1104,9 @@ ServePayloadResult build_serve_payload_safe(const StudioShot& shot, bool allow_u
             {"seed", shot.seed},
             {"response_format", "b64_json"}
         };
+        if (!opts.empty()) {
+            out.payload["options"] = std::move(opts);
+        }
         return out;
     }
 
@@ -1089,6 +1116,7 @@ ServePayloadResult build_serve_payload_safe(const StudioShot& shot, bool allow_u
     nlohmann::json opts = nlohmann::json::array({"cfg=1.0", "shift=12/3"});
     if (shot.spark) opts.push_back("spark=on");
     if (shot.generate_audio) opts.push_back("audio=generate");
+    append_serve_lora_option(opts, shot);
 
     out.payload = {
         {"prompt", shot.prompt},

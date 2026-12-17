@@ -9,6 +9,6 @@
 | **需求** | 产品规格、38 工具 MCP 契约、三卡架构及状态机边界 | [docs/需求/INDEX.md](需求/INDEX.md) | 已完成并落盘 |
 | **计划** | 四阶段实施路线图与里程碑验收标准 | [docs/计划/INDEX.md](计划/INDEX.md) | Phase 1–4 全部验收闭环 |
 | **模块设计** | C++20 核心底座、Tela 隔离调度与防坑编译器架构设计 | [docs/模块设计/INDEX.md](模块设计/INDEX.md) | 已完成并落盘 |
-| **测试** | C++ 无头自测、44 工具 MCP 真机 E2E、CDP 点击级 UI 及独立打包报告 | [docs/测试/INDEX.md](测试/INDEX.md) | 36/36 + 44/44 + 17/17 全绿归档 |
+| **测试** | C++ 无头自测、44 工具 MCP 真机 E2E、CDP 点击级 UI 及独立打包报告 | [docs/测试/INDEX.md](测试/INDEX.md) | 37/37 + 44/44 + 17/17 与 Tela v0.5.23 实测落地全绿归档 |
 | **总结** | 阶段总结与版本里程碑复盘 | [docs/总结/INDEX.md](总结/INDEX.md) | `v1.0.0` 归档就绪 |
 | **培训** | 本地构建、Tela 环境配置与外部 AI 智能体 MCP 接入指南 | [docs/培训/INDEX.md](培训/INDEX.md) | README 与索引就绪 |

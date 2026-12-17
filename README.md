@@ -75,7 +75,7 @@ DirectStudio automatically discovers standard Comfy-Org / Tela model files and i
 
 ### Option A: Download Standalone Binary
 1. Grab **`DirectStudio-1.0.0-win-x64-setup.exe`** (or the zero-install `-portable.exe`) from **[Releases v1.0.0](https://github.com/superfang-119/DirectStudio/releases/tag/v1.0.0)**.
-2. Ensure local **[Tela](https://github.com/sfumato-ai/tela)** (`v0.5.23+`) is available on `PATH` or set `DIRECTSTUDIO_TELA_EXE`.
+2. Ensure local **[Tela](https://github.com/sfumato-ai/tela)** (`v0.5.23+`, with per-request dynamic LoRA switching over `tela serve` and strict `--spectral` off guardrails) is available on `PATH` or set `DIRECTSTUDIO_TELA_EXE`.
 3. Launch **DirectStudio**—built-in FFmpeg 9.1 (GNU LGPL v3.0) and the `:47921/mcp` agent bridge start automatically.
 
 ### Option B: 30s Connect Your AI Agent (`44/44` MCP · 12 BYOA Hosts)

@@ -1114,7 +1114,7 @@ bool TelaRuntime::try_render_image_via_serve(
     if (shot.mode != ShotMode::Image) return false;
     if (shot.image_model != "ideogram_4_6") return false;
     if (!shot.image_task.empty() && shot.image_task != "t2i") return false;
-    if (!shot.lora_path.empty() || !shot.refs.empty() || shot.cfg_scale > 0.0 || !shot.sampler.empty()) return false;
+    if (!shot.refs.empty() || shot.cfg_scale > 0.0 || !shot.sampler.empty()) return false;
 
     const auto worker = find_ready_worker("ideogram");
     if (!worker.has_value()) return false;
@@ -1184,20 +1184,19 @@ bool TelaRuntime::try_render_video_via_serve(
     }
 
     const auto [rw, rh] = compute_video_render_dims(shot, tier);
-    const int frames = align_h3_frames(shot.frames);
-    nlohmann::json opts = nlohmann::json::array({"cfg=1.0", "shift=12/3"});
-    if (shot.spark) opts.push_back("spark=on");
-    opts.push_back(shot.generate_audio ? "audio=generate" : "audio=none");
+    StudioShot effective = shot;
+    effective.width = rw;
+    effective.height = rh;
+    effective.frames = align_h3_frames(shot.frames);
+    effective.steps = 4;
+    effective.prompt = compiled_prompt.empty() ? shot.prompt : compiled_prompt;
 
-    // Never include pixel `upscaler` in serve payloads (prevents 20s 32B TE deload).
-    nlohmann::json payload = {
-        {"prompt", compiled_prompt.empty() ? shot.prompt : compiled_prompt},
-        {"size", std::to_string(rw) + "x" + std::to_string(rh)},
-        {"frames", frames},
-        {"steps", 4},
-        {"seed", shot.seed},
-        {"options", std::move(opts)}
-    };
+    const ServePayloadResult sp = build_serve_payload_safe(effective, false);
+    if (!sp.ok) return false;
+    nlohmann::json payload = sp.payload;
+    if (!effective.generate_audio && payload.contains("options") && payload["options"].is_array()) {
+        payload["options"].push_back("audio=none");
+    }
     if (!input_ref_uri.empty()) {
         payload["input_reference"] = std::move(input_ref_uri);
     }
